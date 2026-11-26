@@ -189,6 +189,46 @@ async def test_assign_audits_the_change() -> None:
     assert rows == [("admin-ui", "entity_assign", "light.aussen_hof")]
 
 
+async def test_bulk_assign_sets_area_for_device_and_entity_only_entities() -> None:
+    service, command, _ = build()
+    result = await service.bulk_assign(["light.aussen_hof", "input_boolean.helper"], "bad")
+    assert result == {"updated": ["light.aussen_hof", "input_boolean.helper"], "failed": []}
+    assert command.calls == [
+        {"type": "config/device_registry/update", "device_id": "d1", "area_id": "bad"},
+        {
+            "type": "config/entity_registry/update",
+            "entity_id": "input_boolean.helper",
+            "area_id": "bad",
+        },
+    ]
+    updated = {e["entity_id"]: e for e in await service.list_entities()}
+    assert updated["light.aussen_hof"]["needs_attention"] is False
+    assert updated["light.aussen_hof"]["current_name"] == "zigbee2mqtt_0x123"  # Name unveraendert
+
+
+async def test_bulk_assign_isolates_failures_per_entity() -> None:
+    service, _, _ = build()
+    result = await service.bulk_assign(["light.aussen_hof", "light.nope"], "bad")
+    assert result["updated"] == ["light.aussen_hof"]
+    assert result["failed"] == [{"entity_id": "light.nope", "error": "unknown entity 'light.nope'"}]
+
+
+async def test_bulk_assign_rejects_unknown_area() -> None:
+    service, _, _ = build()
+    with pytest.raises(AdminError, match="unknown area_id"):
+        await service.bulk_assign(["light.aussen_hof"], "nope")
+
+
+async def test_bulk_assign_audits_each_entity() -> None:
+    service, _, _ = build()
+    await service.bulk_assign(["light.aussen_hof", "input_boolean.helper"], "bad")
+    rows = service.audit._db.execute("SELECT actor, action, subject FROM audit_log").fetchall()
+    assert rows == [
+        ("admin-ui", "entity_assign", "light.aussen_hof"),
+        ("admin-ui", "entity_assign", "input_boolean.helper"),
+    ]
+
+
 # --- Routen: eigener Token, getrennt von /ui --------------------------------------------
 
 
@@ -227,6 +267,29 @@ def test_routes_assign_endpoint_happy_path() -> None:
         "name": "Außenlicht Hof",
         "area_id": "ng",
     }
+
+
+def test_routes_bulk_assign_endpoint_happy_path() -> None:
+    client = app_with_admin(None)
+    resp = client.post(
+        "/admin/api/entities/bulk-assign",
+        json={"entity_ids": ["light.aussen_hof", "input_boolean.helper"], "area_id": "bad"},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "updated": ["light.aussen_hof", "input_boolean.helper"],
+        "failed": [],
+    }
+
+
+def test_routes_bulk_assign_endpoint_returns_400_on_unknown_area() -> None:
+    client = app_with_admin(None)
+    resp = client.post(
+        "/admin/api/entities/bulk-assign",
+        json={"entity_ids": ["light.aussen_hof"], "area_id": "nope"},
+    )
+    assert resp.status_code == 400
+    assert "unknown area_id" in resp.json()["detail"]
 
 
 def test_routes_areas_endpoint_lists_existing_ha_areas_only() -> None:

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { adminGet, adminPost, adminToken, setAdminToken } from './adminApi';
   import { icon } from './format';
-  import type { AdminArea, AdminEntity } from './types';
+  import type { AdminArea, AdminBulkAssignResult, AdminEntity } from './types';
 
   let token = $state(adminToken() ?? '');
   let unlocked = $state(!!adminToken());
@@ -18,9 +18,31 @@
   let saveError = $state<string | null>(null);
   let saving = $state(false);
 
+  let filterText = $state('');
+  let selected = $state<Set<string>>(new Set());
+  let bulkAreaInput = $state('');
+  let bulkError = $state<string | null>(null);
+  let bulkSaving = $state(false);
+
   const needsAttention = $derived(entities.filter((e) => e.needs_attention));
   const assigned = $derived(entities.filter((e) => !e.needs_attention));
   const current = $derived(queue[step]);
+
+  function matchesFilter(e: AdminEntity): boolean {
+    const q = filterText.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      e.entity_id.toLowerCase().includes(q) ||
+      e.current_name.toLowerCase().includes(q) ||
+      (e.device_label?.toLowerCase().includes(q) ?? false)
+    );
+  }
+
+  const needsAttentionFiltered = $derived(needsAttention.filter(matchesFilter));
+  const allFilteredSelected = $derived(
+    needsAttentionFiltered.length > 0 &&
+      needsAttentionFiltered.every((e) => selected.has(e.entity_id))
+  );
 
   async function load() {
     loading = true;
@@ -46,8 +68,45 @@
     load();
   }
 
+  function toggleSelected(entityId: string) {
+    const next = new Set(selected);
+    if (next.has(entityId)) next.delete(entityId);
+    else next.add(entityId);
+    selected = next;
+  }
+
+  function toggleSelectAllFiltered() {
+    if (allFilteredSelected) {
+      selected = new Set();
+      return;
+    }
+    selected = new Set(needsAttentionFiltered.map((e) => e.entity_id));
+  }
+
+  async function applyBulkAssign() {
+    if (selected.size === 0 || !bulkAreaInput) return;
+    bulkSaving = true;
+    bulkError = null;
+    try {
+      const result = await adminPost<AdminBulkAssignResult>('/entities/bulk-assign', {
+        entity_ids: [...selected],
+        area_id: bulkAreaInput
+      });
+      if (result.failed.length > 0) {
+        bulkError = result.failed.map((f) => `${f.entity_id}: ${f.error}`).join('; ');
+      }
+      selected = new Set();
+      bulkAreaInput = '';
+      await load();
+    } catch (err) {
+      bulkError = err instanceof Error ? err.message : String(err);
+    } finally {
+      bulkSaving = false;
+    }
+  }
+
   function startWizard() {
-    queue = [...needsAttention];
+    queue = [...needsAttentionFiltered];
     step = 0;
     wizardOpen = queue.length > 0;
     syncForm();
@@ -114,21 +173,62 @@
   <div class="summary">
     <span class="badge warn">{needsAttention.length} unklar</span>
     <span class="badge ok">{assigned.length} zugeordnet</span>
-    <button disabled={needsAttention.length === 0} onclick={startWizard}>
-      Dialog starten ({needsAttention.length})
+    <button disabled={needsAttentionFiltered.length === 0} onclick={startWizard}>
+      Dialog starten ({needsAttentionFiltered.length})
     </button>
     <button onclick={load}>Neu laden</button>
   </div>
 
   <h3>Noch nicht zugeordnet</h3>
+  <div class="filterbar">
+    <input
+      type="search"
+      placeholder="Filtern nach Name, z. B. „Frigate“…"
+      bind:value={filterText}
+    />
+    <label class="selectall">
+      <input
+        type="checkbox"
+        checked={allFilteredSelected}
+        disabled={needsAttentionFiltered.length === 0}
+        onchange={toggleSelectAllFiltered}
+      />
+      alle {needsAttentionFiltered.length} auswählen
+    </label>
+  </div>
+
+  {#if selected.size > 0}
+    <div class="bulkbar">
+      <span>{selected.size} ausgewählt</span>
+      <select bind:value={bulkAreaInput}>
+        <option value="">Raum wählen…</option>
+        {#each areas as a (a.area_id)}
+          <option value={a.area_id}>{a.name}</option>
+        {/each}
+      </select>
+      <button disabled={!bulkAreaInput || bulkSaving} onclick={applyBulkAssign}>
+        {bulkSaving ? 'Speichere…' : 'Raum für Auswahl setzen'}
+      </button>
+      <button onclick={() => (selected = new Set())} disabled={bulkSaving}>Auswahl aufheben</button>
+      {#if bulkError}<span class="error">{bulkError}</span>{/if}
+    </div>
+  {/if}
+
   <ul class="list" data-testid="needs-attention-list">
-    {#each needsAttention as e (e.entity_id)}
+    {#each needsAttentionFiltered as e (e.entity_id)}
       <li>
+        <input
+          type="checkbox"
+          checked={selected.has(e.entity_id)}
+          onchange={() => toggleSelected(e.entity_id)}
+        />
         {icon(e.domain)} <strong>{e.current_name}</strong>
         <span class="sub">{e.entity_id}{e.device_label ? ` · ${e.device_label}` : ''}{e.area_name ? ` · ${e.area_name}` : ' · ohne Raum'}</span>
       </li>
     {:else}
-      <li class="hint">Alle Geräte sind zugeordnet.</li>
+      <li class="hint">
+        {filterText ? 'Kein Gerät passt zum Filter.' : 'Alle Geräte sind zugeordnet.'}
+      </li>
     {/each}
   </ul>
 
@@ -178,6 +278,14 @@
   .badge.warn { background: #fde6b8; }
   .badge.ok { background: #d7f0d7; }
   .error { color: #b00020; }
+  .filterbar { display: flex; gap: 1rem; align-items: center; margin: 0.5rem 0; }
+  .filterbar input[type='search'] { flex: 1; max-width: 320px; }
+  .selectall { display: flex; gap: 0.35rem; align-items: center; font-size: 0.9em; }
+  .bulkbar {
+    display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; padding: 0.5rem;
+    background: #eef3fb; border-radius: 0.35rem; flex-wrap: wrap;
+  }
+  .list li { display: flex; align-items: center; gap: 0.4rem; }
   .modal-backdrop {
     position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4);
     display: flex; align-items: center; justify-content: center; z-index: 10;
@@ -189,3 +297,4 @@
   .modal label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9em; }
   .modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.5rem; }
 </style>
+

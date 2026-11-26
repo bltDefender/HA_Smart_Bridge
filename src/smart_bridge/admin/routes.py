@@ -22,6 +22,11 @@ class AssignRequest(BaseModel):
     area_id: str | None = None
 
 
+class BulkAssignRequest(BaseModel):
+    entity_ids: list[str] = Field(min_length=1, max_length=500)
+    area_id: str
+
+
 def build_admin_router(service: AdminService, token: str | None) -> APIRouter:
     def guard(request: Request, token_q: str | None = Query(default=None, alias="token")) -> None:
         if token is None:
@@ -45,6 +50,13 @@ def build_admin_router(service: AdminService, token: str | None) -> APIRouter:
     async def assign(entity_id: str, body: AssignRequest) -> dict[str, Any]:
         try:
             return await service.assign(entity_id, body.name, body.area_id)
+        except AdminError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/entities/bulk-assign")
+    async def bulk_assign(body: BulkAssignRequest) -> dict[str, Any]:
+        try:
+            return await service.bulk_assign(body.entity_ids, body.area_id)
         except AdminError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

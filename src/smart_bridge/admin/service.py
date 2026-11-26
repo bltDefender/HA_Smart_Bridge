@@ -156,3 +156,47 @@ class AdminService:
             {"device_id": device_id, "name": name, "area_id": area_id},
         )
         return {"entity_id": entity_id, "device_id": device_id, "name": name, "area_id": area_id}
+
+    async def bulk_assign(
+        self, entity_ids: list[str], area_id: str, actor: str = "admin-ui"
+    ) -> dict[str, Any]:
+        """Setzt denselben Raum für mehrere Entities (Name bleibt unverändert). Holt die
+        Registry einmalig statt pro Entity (Performance bei mehreren hundert Zuweisungen) und
+        isoliert Fehler pro Entity, damit ein einzelner HA-Fehler nicht die ganze Auswahl stoppt.
+        """
+        registry = await self._registry()
+        if area_id not in registry.areas:
+            raise AdminError(f"unknown area_id {area_id!r}")
+        updated: list[str] = []
+        failed: list[dict[str, str]] = []
+        for entity_id in entity_ids:
+            ent = registry.entities.get(entity_id)
+            if ent is None:
+                failed.append({"entity_id": entity_id, "error": f"unknown entity {entity_id!r}"})
+                continue
+            device_id = ent.get("device_id")
+            try:
+                if device_id:
+                    await self.command(
+                        {
+                            "type": "config/device_registry/update",
+                            "device_id": device_id,
+                            "area_id": area_id,
+                        }
+                    )
+                else:
+                    await self.command(
+                        {
+                            "type": "config/entity_registry/update",
+                            "entity_id": entity_id,
+                            "area_id": area_id,
+                        }
+                    )
+            except Exception as exc:  # HA-Fehler pro Gerät isolieren, Rest weiterlaufen lassen
+                failed.append({"entity_id": entity_id, "error": str(exc)})
+                continue
+            self.audit.record(
+                actor, "entity_assign", entity_id, {"device_id": device_id, "area_id": area_id}
+            )
+            updated.append(entity_id)
+        return {"updated": updated, "failed": failed}

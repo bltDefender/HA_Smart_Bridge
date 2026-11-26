@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from ..admin import AdminError, AdminService
 from ..audit import AuditLog
 from .examples import AUTHOR_RULE_PROMPT
 from .service import ReadService, ToolError
@@ -53,7 +54,12 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
 
 
-def build_mcp(service: ReadService, audit: AuditLog, writes: WriteService | None = None) -> FastMCP:
+def build_mcp(
+    service: ReadService,
+    audit: AuditLog,
+    writes: WriteService | None = None,
+    admin: AdminService | None = None,
+) -> FastMCP:
     mcp = FastMCP(
         "smart-bridge",
         instructions=(
@@ -149,6 +155,9 @@ def build_mcp(service: ReadService, audit: AuditLog, writes: WriteService | None
     if writes is not None:
         _register_write_tools(mcp, audited, writes)
 
+    if admin is not None:
+        _register_admin_tools(mcp, audited, admin)
+
     # --- Resources ---------------------------------------------------------------
 
     def resource(name: str, body: Callable[[], str]) -> str:
@@ -240,3 +249,39 @@ def _register_write_tools(
     async def set_entity_description(entity_id: str, text: str) -> dict[str, Any]:
         """Kuratierte Beschreibung für den Katalog (überschreibt den generierten Text)."""
         return await writes.set_entity_description(entity_id, text)
+
+
+def _register_admin_tools(
+    mcp: FastMCP, audited: Callable[..., Callable[..., Awaitable[Any]]], admin: AdminService
+) -> None:
+    """Administrationsmodus über MCP: dieselbe bewusste Ausnahme vom read-only-Grundsatz wie
+    `/admin/api` (siehe `src/smart_bridge/admin/`) – Name/Raum sind reine Metadaten, keine
+    steuernde Aktion, laufen außerhalb der Freigabe-Pipeline und werden auditiert. Gedacht für
+    den Workflow: `admin_list_areas` + `admin_list_unassigned_entities` lesen, im Chat Räume
+    vorschlagen, nach Bestätigung durch den Nutzer mit `admin_bulk_assign_area` zurückschreiben.
+    Es werden nie neue Räume angelegt, nur bestehende HA-Areas verwendet."""
+
+    @mcp.tool()
+    @audited
+    async def admin_list_areas() -> list[dict[str, str]]:
+        """Alle bestehenden HA-Räume (area_id, name). Die Bridge legt nie neue Räume an."""
+        return await admin.areas()
+
+    @mcp.tool()
+    @audited
+    async def admin_list_unassigned_entities() -> list[dict[str, Any]]:
+        """Geräte ohne Raum (`needs_attention`), bereits gefiltert um Automationen/Skripte und
+        Diagnose-/Konfig-Entities. Liefert entity_id, Name, Gerätelabel (Hersteller/Modell) und
+        Zustand – Grundlage, um pro Gerät einen Raum aus `admin_list_areas` vorzuschlagen."""
+        return await admin.list_entities(only_needs_attention=True)
+
+    @mcp.tool()
+    @audited
+    async def admin_bulk_assign_area(entity_ids: list[str], area_id: str) -> dict[str, Any]:
+        """Setzt denselben Raum (`area_id`, siehe `admin_list_areas`) für mehrere Entities in der
+        HA-Registry; der Name bleibt unverändert. Schreibt direkt, ohne Freigabe-Pipeline, und
+        meldet pro Entity Erfolg oder Fehler, statt bei einem HA-Fehler alles abzubrechen."""
+        try:
+            return await admin.bulk_assign(entity_ids, area_id, actor=ACTOR)
+        except AdminError as exc:
+            raise ToolError(str(exc)) from exc

@@ -29,7 +29,8 @@ flowchart LR
 - Zeitlogik nur mit tz-aware Datetimes (Standard `Europe/Berlin`).
 - `/ui` ist strikt read-only. Einzige Ausnahme: `admin` (`/admin/api`, eigener `ADMIN_TOKEN`) schreibt
   gezielt Name/Raum in die HA-Registry zurück – reine Metadaten, auditiert, ohne Freigabe-Pipeline
-  und ohne Bezug zur RuleEngine.
+  und ohne Bezug zur RuleEngine. Dieselbe Ausnahme gilt für die `admin_*`-Tools im MCP-Server
+  (siehe `docs/mcp.md`), ebenfalls über `ADMIN_TOKEN` freigeschaltet.
 
 ## Modulstruktur (`src/smart_bridge/`)
 
@@ -49,7 +50,7 @@ flowchart LR
 | `catalog` | Registry-Sync, Embeddings, Qdrant, `state_history` | M8 ✔ |
 | `mcp_server`, `simulate`, `audit` | Claude-Schnittstelle (lesend M9 ✔, Schreiben M10) | M9/M10 |
 | `graph`, `ui_api` | RuleGraph, `/ui` | M11 |
-| `admin` | Name/Raum direkt in HA pflegen (`/admin/api`, read-write, Ausnahme vom UI-Grundsatz) | M14 |
+| `admin` | Name/Raum direkt in HA pflegen (`/admin/api` + `admin_*`-MCP-Tools, read-write, Ausnahme vom UI-Grundsatz) | M14/M15 |
 
 ## Datenmodell
 

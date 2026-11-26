@@ -48,7 +48,10 @@ def test_examples_are_valid_rules() -> None:
 
 @asynccontextmanager
 async def running_bridge(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, token: str | None = TOKEN
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    token: str | None = TOKEN,
+    admin_token: str | None = None,
 ) -> AsyncIterator[tuple[str, Path]]:
     config = tmp_path / "config"
     (config / "rules").mkdir(parents=True)
@@ -62,6 +65,12 @@ async def running_bridge(
         hist.record("sensor.regen_rate", state, now + timedelta(days=delta))
     hist.close()
     async with running_mock("tok") as mock:
+        if admin_token:
+            # Ein Gerät ohne Raum, damit admin_list_unassigned_entities etwas zu melden hat
+            # (der Mock weist standardmäßig allen Geräten den Raum "flur" zu).
+            for device in mock.ha.registry["device_registry"]:
+                if device["id"] == "dev_aussen_hof":
+                    device["area_id"] = None
         env = {
             "DATA_DIR": str(data),
             "CONFIG_DIR": str(config),
@@ -77,6 +86,10 @@ async def running_bridge(
             monkeypatch.setenv("MCP_SERVER_TOKEN", token)
         else:
             monkeypatch.delenv("MCP_SERVER_TOKEN", raising=False)
+        if admin_token:
+            monkeypatch.setenv("ADMIN_TOKEN", admin_token)
+        else:
+            monkeypatch.delenv("ADMIN_TOKEN", raising=False)
         monkeypatch.delenv("HA_MCP_URL", raising=False)
         monkeypatch.delenv("MQTT_HOST", raising=False)
         server = uvicorn.Server(
@@ -209,3 +222,58 @@ async def test_read_tools_resources_prompt_and_audit(
 
 def _resource_text(res: Any) -> str:
     return str(res.contents[0].text)
+
+
+async def test_admin_tools_disabled_without_admin_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running_bridge(tmp_path, monkeypatch) as (url, _):
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        async with (
+            streamablehttp_client(f"{url}/mcp", headers=headers) as (r, w, _),
+            ClientSession(r, w) as s,
+        ):
+            await s.initialize()
+            tools = {t.name for t in (await s.list_tools()).tools}
+            assert "admin_list_areas" not in tools
+
+
+async def test_admin_tools_overview_and_bulk_assign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running_bridge(tmp_path, monkeypatch, admin_token="s3cr3t-admin") as (url, data):
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        async with (
+            streamablehttp_client(f"{url}/mcp", headers=headers) as (r, w, _),
+            ClientSession(r, w) as s,
+        ):
+            await s.initialize()
+            tools = {t.name for t in (await s.list_tools()).tools}
+            assert {
+                "admin_list_areas",
+                "admin_list_unassigned_entities",
+                "admin_bulk_assign_area",
+            } <= tools
+
+            areas = await _call(s, "admin_list_areas")
+            assert {"area_id": "flur", "name": "Flur"} in areas
+
+            unassigned = await _call(s, "admin_list_unassigned_entities")
+            assert [e["entity_id"] for e in unassigned] == ["light.aussen_hof"]
+            assert unassigned[0]["needs_attention"] is True
+
+            result = await _call(
+                s, "admin_bulk_assign_area", entity_ids=["light.aussen_hof"], area_id="flur"
+            )
+            assert result == {"updated": ["light.aussen_hof"], "failed": []}
+            assert (await _call(s, "admin_list_unassigned_entities")) == []
+
+            bad = await _call(
+                s, "admin_bulk_assign_area", entity_ids=["light.aussen_hof"], area_id="nope"
+            )
+            assert bad.isError
+
+    rows = sqlite3.connect(data / "bridge.db").execute("SELECT action, details FROM audit_log")
+    logged = [a for a, _ in rows.fetchall()]
+    assert "mcp.admin_bulk_assign_area" in logged
+    assert "mcp.admin_list_unassigned_entities" in logged

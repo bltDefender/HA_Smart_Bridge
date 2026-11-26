@@ -29,11 +29,25 @@ der die unklaren Geräte nacheinander abfragt (Name-Feld, Raum-Auswahl, Speicher
 Signalstärke, Firmware-Version) werden komplett ausgeblendet, da deren primäre Geräte-Entity
 ohnehin erscheint und eine separate Raumzuordnung nur Lärm erzeugen würde.
 
+Für große Installationen (hunderte unklare Geräte) gibt es zusätzlich: ein Textfilter über
+Name/Entity-ID/Gerätelabel (z. B. „Frigate“, um alle gleichnamigen Kameras/Sensoren zu bündeln,
+die sich nur im Namensanteil unterscheiden), eine Mehrfachauswahl per Checkbox samt
+„alle auswählen“ für die gefilterte Liste, und eine Massenzuweisung, die für die Auswahl in
+einem Aufruf denselben Raum setzt (`POST /entities/bulk-assign`, Name bleibt unverändert;
+Fehler pro Gerät werden isoliert gemeldet, ein einzelner HA-Fehler stoppt nicht den Rest). Der
+Dialog verarbeitet dann nur noch die gefilterte Restmenge.
+
+Für sehr viele Geräte auf einmal gibt es außerdem denselben Workflow über MCP
+(`admin_list_areas`, `admin_list_unassigned_entities`, `admin_bulk_assign_area`, siehe
+`docs/mcp.md`): eine KI im Chat kann Räume und Geräte lesen, anhand des Gerätenamens Vorschläge
+machen und diese nach Bestätigung durch den Nutzer per Massenzuweisung zurückschreiben – ohne
+dass die Bridge selbst einen Cloud-Dienst anspricht.
+
 ## Betrieb
 - Multi-Stage-Dockerfile baut `ui/` und legt es nach `/app/ui` (`UI_DIST_DIR`); FastAPI liefert es unter `/ui` (nur GET/HEAD, sonst 405). Ohne Build läuft nur die API.
 - `UI_FRAME_ANCESTORS` (Standard `self`) setzt CSP `frame-ancestors`, z. B. `self http://homeassistant.local:8123` für ein HA-Panel/iframe.
 - `UI_TOKEN_FILE` optional; das Token wird per `?token=` übergeben und in `sessionStorage` gehalten (keine Cookies).
-- `ADMIN_TOKEN_FILE` schaltet `#/admin` frei; Token per `?admin_token=`, eigener `sessionStorage`-Schlüssel, getrennt vom UI-Token.
+- `ADMIN_TOKEN_FILE` schaltet `#/admin` frei; Token per `?admin_token=`, eigener `sessionStorage`-Schlüssel, getrennt vom UI-Token. Schaltet zugleich die Admin-Tools im MCP-Server frei (siehe `docs/mcp.md`).
 
 ## Entwicklung
 `make ui` (ci, check, Vitest, Build) · `cd ui && npm run dev` (Proxy auf `127.0.0.1:8080`) · `npx playwright test` (lokal `PW_CHANNEL=chrome`).

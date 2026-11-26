@@ -57,6 +57,11 @@ export interface AdminArea {
   name: string;
 }
 
+export interface AdminBulkAssignResult {
+  updated: string[];
+  failed: { entity_id: string; error: string }[];
+}
+
 export interface RunOverlay {
   run_id: string;
   phase: string;

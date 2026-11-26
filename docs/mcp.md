@@ -36,3 +36,13 @@ Ist der Katalog nicht erreichbar, melden die Suchtools einen Fehler („degraded
 - `delete_rule` ist Soft-Delete (`config/rules/.deleted/`); `rollback_rule` stellt auch gelöschte Regeln wieder her. `create_rule` auf eine gelöschte ID wird abgelehnt.
 - Stufe-2-Regeln starten als `shadow`; es gibt bewusst kein Freigabe-Tool (siehe `docs/policy.md`).
 - `acknowledge_alert(id, snooze_minutes)`: 1..10080 Minuten, Alert muss aktiv sein. `set_entity_description`: Text 1..600 Zeichen, braucht den Katalog.
+
+## Admin-Tools (Geräte/Räume, M15)
+
+`admin_list_areas`, `admin_list_unassigned_entities`, `admin_bulk_assign_area`. Dieselbe bewusste Ausnahme vom read-only-Grundsatz wie `/admin/api` (siehe `src/smart_bridge/admin/`, `docs/ui.md`): Name/Raum sind reine Metadaten, keine steuernde Aktion, laufen außerhalb der Freigabe-Pipeline. Nur verfügbar, wenn HA verbunden ist **und** `ADMIN_TOKEN(_FILE)` gesetzt ist (gemeinsamer Freischalter für `/admin/api` und diese Tools); sonst tauchen sie nicht in der Tool-Liste auf.
+
+- Gedachter Ablauf: `admin_list_areas` + `admin_list_unassigned_entities` lesen → im Chat pro Gerät einen Raum vorschlagen (z. B. anhand des Gerätenamens) → nach Bestätigung durch den Nutzer mit `admin_bulk_assign_area` zurückschreiben.
+- `admin_list_unassigned_entities` liefert nur Geräte mit `needs_attention: true` (kein Raum, nicht in `_NO_ROOM_DOMAINS`, kein `entity_category` `diagnostic`/`config`) – dieselbe Filterung wie in der Admin-UI.
+- `admin_bulk_assign_area(entity_ids, area_id)` setzt nur den Raum (Name bleibt unverändert) für beliebig viele Entities in einem Aufruf; Fehler pro Entity werden isoliert gemeldet (`{"updated": [...], "failed": [...]}`), ein einzelner HA-Fehler stoppt nicht den Rest. `area_id` muss eine bestehende HA-Area sein, es werden nie neue Räume angelegt.
+- Audit-Actor ist `claude-mcp` (wie bei allen MCP-Tools), nicht `admin-ui`.
+

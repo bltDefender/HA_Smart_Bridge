@@ -201,6 +201,27 @@ async def _handle(ha: MockHa, ws: WebSocket, msg: dict[str, Any]) -> None:
         "config/area_registry/list",
     ):
         await ok(ha.registry[kind.split("/")[1]])
+    elif kind in ("config/device_registry/update", "config/entity_registry/update"):
+        reg_key = kind.split("/")[1]
+        id_key = "id" if reg_key == "device_registry" else "entity_id"
+        target = msg.get("device_id" if reg_key == "device_registry" else "entity_id")
+        updates = {
+            k: v for k, v in msg.items() if k not in ("id", "type", "device_id", "entity_id")
+        }
+        for item in ha.registry[reg_key]:
+            if item.get(id_key) == target:
+                item.update(updates)
+                await ok(item)
+                break
+        else:
+            await ws.send_json(
+                {
+                    "id": mid,
+                    "type": "result",
+                    "success": False,
+                    "error": {"code": "not_found", "message": str(target)},
+                }
+            )
     elif kind == "ping":
         await ws.send_json({"id": mid, "type": "pong"})
     else:

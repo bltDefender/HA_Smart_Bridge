@@ -411,6 +411,11 @@ def app_factory() -> FastAPI:
         notify_pending,
     )
     mcp_server = None
+    # ADMIN_TOKEN ist zugleich die Freischaltung des Admin-Features (HTTP-Route und MCP-Tools);
+    # dieselbe AdminService-Instanz bedient beide, siehe `src/smart_bridge/admin/`.
+    admin_service = (
+        AdminService(ha.command, store, audit) if ha is not None and settings.admin_token else None
+    )
     if settings.mcp_server_enabled:
         if not settings.mcp_server_token:
             raise RuntimeError("MCP_SERVER_ENABLED requires MCP_SERVER_TOKEN")
@@ -428,7 +433,7 @@ def app_factory() -> FastAPI:
             versions=lambda rid: [v.summary() for v in manager.repo.versions(rid)],
         )
         writes = WriteService(manager, alerts, catalog, utc_now, policy.writes_per_hour)
-        mcp_server = build_mcp(read_service, audit, writes)
+        mcp_server = build_mcp(read_service, audit, writes, admin_service)
 
     def friendly_name(entity_id: str) -> str | None:
         state = store.get(entity_id)
@@ -635,8 +640,7 @@ def app_factory() -> FastAPI:
 
     # Admin-Modus: einziger Schreibzugriff auf die HA-Registry außerhalb von MCP/Executor.
     # Bewusst getrennt von /ui (read-only); aktiv nur bei HA-Verbindung und gesetztem ADMIN_TOKEN.
-    if ha is not None and settings.admin_token:
-        admin_service = AdminService(ha.command, store, audit)
+    if admin_service is not None:
         app.include_router(build_admin_router(admin_service, settings.admin_token))
 
     @app.get("/api/state")
