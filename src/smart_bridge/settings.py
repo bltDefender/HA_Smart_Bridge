@@ -66,6 +66,7 @@ class Settings:
     ui_frame_ancestors: str = "'self'"
     approval_ttl_hours: int = 24
     rule_scan_seconds: float = 2.0
+    admin_token: str | None = None
 
     @property
     def zone(self) -> ZoneInfo:
@@ -111,4 +112,5 @@ class Settings:
             ui_frame_ancestors=parse_frame_ancestors(e.get("UI_FRAME_ANCESTORS") or "self"),
             approval_ttl_hours=int(e.get("APPROVAL_TTL_HOURS", "24")),
             rule_scan_seconds=float(e.get("RULE_SCAN_SECONDS", "2")),
+            admin_token=_secret(e, "ADMIN_TOKEN"),
         )

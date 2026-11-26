@@ -39,6 +39,24 @@ export interface GraphEdge {
   label: string | null;
 }
 
+export interface AdminEntity {
+  entity_id: string;
+  domain: string;
+  device_id: string | null;
+  device_label: string | null;
+  current_name: string;
+  custom_name: boolean;
+  area_id: string | null;
+  area_name: string | null;
+  state: string | null;
+  needs_attention: boolean;
+}
+
+export interface AdminArea {
+  area_id: string;
+  name: string;
+}
+
 export interface RunOverlay {
   run_id: string;
   phase: string;

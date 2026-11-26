@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse
 
 from .adapters.ha_ws import HaWebSocket
 from .adapters.mqtt import MqttAdapter, aiomqtt_factory
+from .admin import AdminService, build_admin_router
 from .alerts import AlertPublisher, AlertStore, TargetCache
 from .approvals import ApprovalError, ApprovalStore, load_secret
 from .audit import AuditLog
@@ -631,6 +632,12 @@ def app_factory() -> FastAPI:
     )
     app.include_router(build_ui_router(ui_reader, settings.ui_token))
     mount_ui(app, resolve_dist(settings.ui_dist_dir), settings.ui_frame_ancestors)
+
+    # Admin-Modus: einziger Schreibzugriff auf die HA-Registry außerhalb von MCP/Executor.
+    # Bewusst getrennt von /ui (read-only); aktiv nur bei HA-Verbindung und gesetztem ADMIN_TOKEN.
+    if ha is not None and settings.admin_token:
+        admin_service = AdminService(ha.command, store, audit)
+        app.include_router(build_admin_router(admin_service, settings.admin_token))
 
     @app.get("/api/state")
     async def api_state() -> dict[str, Any]:

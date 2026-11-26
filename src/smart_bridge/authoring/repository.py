@@ -15,6 +15,7 @@ from ruamel.yaml import YAML
 from ..rules import parse_rules_text
 
 DELETED = ".deleted"
+DEFAULT_FILE = "rules.yaml"
 _AUTHORS = {"claude-mcp": "claude-mcp@smart-bridge.local", "file": "file@smart-bridge.local"}
 
 
@@ -147,11 +148,21 @@ class RuleRepository:
         return next((i for i in doc["rules"] if i.get("id") == rule_id), None)
 
     def write_rule(self, rule_id: str, item: Any) -> Path:
-        """Ersetzt die Regel in ihrer Datei oder legt `<id>.yaml` an."""
+        """Ersetzt die Regel in ihrer Datei oder hängt sie an die zentrale Regeldatei
+        (`DEFAULT_FILE`) an. Alle per MCP neu angelegten Regeln landen so in einer einzigen
+        Datei statt in `<id>.yaml`, damit viele Regeln nicht zu vielen Dateien führen.
+        """
         path = self.locate(rule_id)
         if path is None:
-            path = self.dir / f"{rule_id}.yaml"
-            path.write_text(dump_rules([item]), encoding="utf-8")
+            path = self.dir / DEFAULT_FILE
+            if path.is_file():
+                doc = _yaml().load(path.read_text(encoding="utf-8"))
+                doc["rules"].append(item)
+            else:
+                doc = {"rules": [item]}
+            buf = StringIO()
+            _yaml().dump(doc, buf)
+            path.write_text(buf.getvalue(), encoding="utf-8")
             return path
         doc = _yaml().load(path.read_text(encoding="utf-8"))
         items = doc["rules"]

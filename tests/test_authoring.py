@@ -12,6 +12,7 @@ import pytest
 from smart_bridge.approvals import ApprovalError, ApprovalStore, rule_hash
 from smart_bridge.audit import AuditLog
 from smart_bridge.authoring import (
+    DEFAULT_FILE,
     AuthoringError,
     CircuitBreaker,
     Pipeline,
@@ -261,7 +262,7 @@ async def test_create_commits_with_intent_and_authoring_metadata(tmp_path: Path)
     result = await env.manager.create(ALERT_ONLY, "Warne bei leerer Batterie")
     assert result["tier"] == 0 and result["status"] == "active" and result["version"] == 1
     assert git_log(env.rules_dir)[0] == ("claude-mcp", "Warne bei leerer Batterie")
-    stored = parse((env.rules_dir / "batt.yaml").read_text())
+    stored = parse((env.rules_dir / DEFAULT_FILE).read_text())
     assert stored.created_by == "claude" and stored.intent == "Warne bei leerer Batterie"
     assert "claude-mcp" in {a for a, *_ in env.audit_rows()}
     with pytest.raises(AuthoringError, match="already exists"):
@@ -306,7 +307,7 @@ async def test_soft_delete_and_restore_via_rollback(tmp_path: Path) -> None:
     await env.manager.startup()
     await env.manager.create(ALERT_ONLY, "Batterie")
     await env.manager.delete("batt")
-    assert env.applied == [] and not (env.rules_dir / "batt.yaml").exists()
+    assert env.applied == [] and not (env.rules_dir / DEFAULT_FILE).exists()
     assert (env.rules_dir / ".deleted" / "batt.yaml").exists()
     with pytest.raises(AuthoringError, match="deleted"):
         await env.manager.create(ALERT_ONLY, "neu")

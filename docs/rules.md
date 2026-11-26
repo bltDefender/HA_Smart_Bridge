@@ -2,6 +2,11 @@
 
 Format: `config/rules/*.yaml` mit Schlüssel `rules:`. JSON Schema: [rule.schema.json](rule.schema.json) (`make schema`). Prüfen: `bridge validate --all`.
 
+Alle Regeln liegen standardmäßig in einer einzigen Datei, `config/rules/rules.yaml` (Konstante
+`DEFAULT_FILE` in `authoring/repository.py`). Über MCP neu angelegte Regeln werden an diese Datei
+angehängt statt eine eigene `<id>.yaml` je Regel zu erzeugen. Mehrere Dateien sind weiterhin
+erlaubt (z. B. für manuell gepflegte Sonderfälle), aber nicht nötig.
+
 - Eine Regel braucht `alert` und/oder Aktionen sowie `triggers` und/oder `condition`.
 - `tier` ist berechnet und in YAML verboten.
 - Condition: genau ein Schlüssel (`state`, `numeric_state`, `template`, `time`, `sun`, `workday`, `and`, `or`, `not`).
@@ -20,7 +25,7 @@ Format: `config/rules/*.yaml` mit Schlüssel `rules:`. JSON Schema: [rule.schema
 - `mode`: `single` (Standard, weitere Läufe werden als `skipped` gespeichert), `restart` (laufender Lauf wird abgebrochen, Ergebnis `cancelled`), `queued` (nacheinander, höchstens 10 wartend), `parallel`.
 - `debounce: "00:00:10"`: Trailing-Entprellung, es feuert nur der letzte Trigger nach Ruhe (gilt nicht für `startup`).
 - `max_runs_per_hour: n`: gleitendes Stundenfenster für `actions` und `on_activate`; weitere Läufe werden verworfen und geloggt. `on_clear` wird nie begrenzt.
-- Beispiele: `config/rules/examples.yaml`.
+- Beispiele: `config/rules/rules.yaml`.
 
 ## Authoring (M10)
 `status` und `tier` werden von der Bridge berechnet und dürfen nicht im YAML stehen. Direkt geschriebene Dateien durchlaufen dieselbe Pipeline und werden mit `created_by: file` auditiert. Siehe `docs/policy.md`.

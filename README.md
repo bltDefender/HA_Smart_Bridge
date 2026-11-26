@@ -43,19 +43,19 @@ Compose-Service.
    cp .env.example .env
    ```
 
-2. Docker Secrets vorbereiten. Compose erwartet beide Dateien, auch wenn der MCP-Server
-   deaktiviert ist:
+2. Docker Secrets vorbereiten. Compose erwartet alle drei Dateien, auch wenn MCP-Server und
+   Admin-Modus deaktiviert sind:
 
    ```sh
    install -m 700 -d secrets
-   touch secrets/ha_token.txt secrets/mcp_server_token.txt
-   chmod 600 secrets/ha_token.txt secrets/mcp_server_token.txt
+   touch secrets/ha_token.txt secrets/mcp_server_token.txt secrets/admin_token.txt
+   chmod 600 secrets/ha_token.txt secrets/mcp_server_token.txt secrets/admin_token.txt
    ```
 
    Trage den HA Long-Lived Access Token in `secrets/ha_token.txt` ein. Für den optionalen
-   MCP-Server erzeuge ein zufälliges Token und speichere es in
-   `secrets/mcp_server_token.txt`, zum Beispiel mit `openssl rand -hex 32`. Die Dateien
-   dürfen nicht ins Repository committed werden.
+   MCP-Server und den optionalen Administrationsmodus (`#/admin`) erzeuge je ein zufälliges
+   Token, z. B. mit `openssl rand -hex 32`, und speichere sie in `secrets/mcp_server_token.txt`
+   bzw. `secrets/admin_token.txt`. Die Dateien dürfen nicht ins Repository committed werden.
 
 3. Passe `.env` an:
 
@@ -127,7 +127,7 @@ docker compose exec bridge bridge validate --all
 Die Bridge beobachtet Regeldateien und lädt gültige Änderungen automatisch. Bei
 ungültigem YAML bleibt die letzte gültige Fassung aktiv; der Fehler wird gemeldet. Das
 Regelschema und die vollständige Syntax stehen in [`docs/rules.md`](docs/rules.md),
-Beispiele in [`config/rules/examples.yaml`](config/rules/examples.yaml) und das JSON Schema
+Beispiele in [`config/rules/rules.yaml`](config/rules/rules.yaml) und das JSON Schema
 in [`docs/rule.schema.json`](docs/rule.schema.json).
 
 Risikostufen richten sich nach dem Inhalt der Aktionen. Reine Alerts können sofort aktiv
@@ -154,10 +154,24 @@ Die UI unter `/ui/` ist ausschließlich lesend:
 - **Übersicht:** Gruppierung und Auslösehäufigkeit
 - **Live-Updates:** Zustände, Läufe und Alerts per SSE
 
-Es gibt keine Formulare oder Schreibaktionen in der UI. Optional schützt `UI_TOKEN_FILE`
-die UI-API mit einem Bearer-Token. Die CSP-Einstellung `UI_FRAME_ANCESTORS` steuert, welche
-Ursprünge die Oberfläche in einem iframe einbetten dürfen. Siehe
-[`docs/ui.md`](docs/ui.md) und [`docs/ui-api.md`](docs/ui-api.md).
+Es gibt keine Formulare oder Schreibaktionen in der UI, mit einer Ausnahme (siehe unten:
+Administrationsmodus). Optional schützt `UI_TOKEN_FILE` die UI-API mit einem Bearer-Token.
+Die CSP-Einstellung `UI_FRAME_ANCESTORS` steuert, welche Ursprünge die Oberfläche in einem
+iframe einbetten dürfen. Siehe [`docs/ui.md`](docs/ui.md) und [`docs/ui-api.md`](docs/ui-api.md).
+
+## Administrationsmodus (`#/admin`)
+
+Einzige Schreibfunktion der Oberfläche: pflegt Gerätename und Raum direkt in der
+HA-Geräte-Registry (bzw. Entity-Registry bei Entities ohne Gerät). Gedacht für uneinheitlich
+benannte oder nicht zugeordnete Geräte – ein Dialog fragt sie nacheinander ab (Name, Raum aus
+bestehenden HA-Areas). Deaktiviert, solange `ADMIN_TOKEN_FILE` nicht gesetzt ist:
+
+```dotenv
+ADMIN_TOKEN_FILE=/run/secrets/admin_token
+```
+
+Läuft außerhalb der Freigabe-Pipeline (reine Metadaten, keine Aktionen), wird aber auditiert
+(`entity_assign`). Eigener Token, getrennt vom `UI_TOKEN`. Details: [`docs/ui.md`](docs/ui.md).
 
 ## MCP für Claude (optional)
 

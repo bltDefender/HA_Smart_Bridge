@@ -12,7 +12,9 @@ export function apiUrl(path: string, params: Record<string, string | number | un
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') q.set(k, String(v));
   const s = q.toString();
-  return `ui/api${path}${s ? `?${s}` : ''}`;
+  // Relativ zur aktuellen Seite (ausgeliefert unter /ui/): "api/..." löst zu "/ui/api/..." auf,
+  // passend zum Backend-Prefix `/ui/api`. Kein führendes Segment "ui" hier, sonst "/ui/ui/api/...".
+  return `api${path}${s ? `?${s}` : ''}`;
 }
 
 export async function get<T>(path: string, params: Record<string, string | number | undefined | null> = {}): Promise<T> {

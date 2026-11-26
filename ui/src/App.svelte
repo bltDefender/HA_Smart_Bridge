@@ -1,5 +1,6 @@
 <script lang="ts">
   import Devices from './lib/Devices.svelte';
+  import AdminView from './lib/AdminView.svelte';
   import OverviewView from './lib/OverviewView.svelte';
   import RuleDetail from './lib/RuleDetail.svelte';
   import RuleList from './lib/RuleList.svelte';
@@ -23,6 +24,7 @@
     <a href="#/" class:on={view === 'rules-list'}>Regeln</a>
     <a href="#/devices" class:on={view === 'devices'}>Geräte</a>
     <a href="#/overview" class:on={view === 'overview'}>Übersicht</a>
+    <a href="#/admin" class:on={view === 'admin'}>Administration</a>
   </nav>
   <span class="live" class:on={live.connected} title="Live-Updates (SSE)">● {live.connected ? 'live' : 'offline'}</span>
   <span class="alerts" data-testid="alert-count">{live.alerts.length} Alert(s)</span>
@@ -34,6 +36,8 @@
     <Devices id={parts[1] ? parts.slice(1).join('/') : ''} />
   {:else if view === 'overview'}
     <OverviewView />
+  {:else if view === 'admin'}
+    <AdminView />
   {:else}
     <RuleList />
   {/if}

@@ -12,7 +12,8 @@ smart-bridge: eigenständige Bridge neben Home Assistant (Receive, Carry, Proces
 - Regeländerungen laufen ausschließlich durch die Validierungs-Pipeline. Niemals Policy oder Freigaben umgehen.
 - Stufe-2-Aktionen werden nie ohne Freigabe außerhalb von MCP und UI aktiv.
 - Der Graph-Builder ist die einzige Quelle für die Darstellung, keine Logik im Frontend.
-- `/ui` ist read-only, neue Endpunkte müssen den Route-Test bestehen.
+- `/ui` ist read-only, neue Endpunkte müssen den Route-Test bestehen. Einzige Ausnahme: `/admin/api`
+  (eigener `ADMIN_TOKEN`, Modul `admin/`) schreibt Name/Raum als Metadaten in die HA-Registry.
 - Zeitlogik nur mit tz-aware Datetimes. Jede Scheduler-Änderung braucht DST- und Missed-Fire-Tests.
 - Jede neue Regel-Funktion braucht Backtest- und Rollback-Tests.
 - Neue MCP-Tools brauchen: Schema, Test, Audit-Eintrag und Eintrag in `docs/mcp.md`.

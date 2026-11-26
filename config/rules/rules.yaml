@@ -39,3 +39,25 @@ rules:
     actions:
       - { type: ha_service, service: lock.lock, target: { entity_id: lock.nuki_haustuer } }
     # Stufe 2 (lock.*) → startet im Status `shadow`, bis freigegeben
+
+  - id: kuechenlicht_aus_hell
+    title: Küchenlicht aus bei Tageslicht > 3000 lx
+    intent: Prüfe tagsüber (nach Sonnenaufgang) etwa alle 60 Sekunden den Luminanzsensor der Küche;
+      liegt er über 3000 Lux und ist eine der Küchenlampen (Deckenspots, Licht 1, Licht 2) an, schalte
+      sie aus
+    created_by: claude
+    triggers:
+      - { type: interval, every: "00:01:00" }
+    condition:
+      and:
+        - sun: { after: sunrise, before: sunset }
+        - numeric_state: { entity_id: sensor.tze200_2aaelwxk_ts0225_illuminance, above: 3000 }
+        - or:
+            - { state: { entity_id: light.deckenspot_10, is: on } }
+            - { state: { entity_id: light.licht_1, is: on } }
+            - { state: { entity_id: light.licht_2, is: on } }
+    actions:
+      - type: ha_service
+        service: light.turn_off
+        target: { entity_id: [light.deckenspot_10, light.licht_1, light.licht_2] }
+    version: 2
