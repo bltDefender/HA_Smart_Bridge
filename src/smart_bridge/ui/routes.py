@@ -1,6 +1,11 @@
-"""Read-only UI-API unter `/ui/api`. Nur `GET`; kein Zugriff auf Executor, Manager oder MCP.
+"""UI-API unter `/ui/api`. Überwiegend lesend (`GET`); zwei bewusste, auditierte Ausnahmen:
+`POST .../decision` (Freigabe/Ablehnung Stufe-2-Regeln) und `POST .../trigger` (manueller
+Testlauf, Bedingung wird übersprungen). Siehe docs/architecture.md und docs/policy.md – diese
+Schreibpfade ersetzen nicht CLI/Webhook, laufen aber durch dieselben Schutzmechanismen
+(Tier/Shadow/Circuit-Breaker/Rate-Limit) und werden auditiert (`actor="ui"`).
 
-Der Router bekommt ausschließlich lesende Funktionen (`UiReader`).
+Der Router bekommt ausschließlich die hier definierten Funktionen (`UiReader`); Executor,
+Manager und MCP-Schreibtools bleiben außerhalb dieses Moduls.
 """
 
 from __future__ import annotations
@@ -13,10 +18,11 @@ from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from ..catalog.documents import _action_entities, rule_entities
 from ..clock import Now
@@ -44,6 +50,49 @@ class UiReader:
     alerts: Callable[[], list[dict[str, Any]]]
     now: Now
     search: Callable[[str, int], Awaitable[list[str]]] | None = None
+    # Bewusste Schreib-Ausnahmen (siehe Moduldocstring); None = Route nicht registriert.
+    instances: Callable[[str], list[str]] | None = None
+    decide_rule: Callable[[str, str], Awaitable[dict[str, Any]]] | None = None
+    trigger_rule: Callable[[str, str | None, str | None], Awaitable[dict[str, Any]]] | None = None
+    set_enabled: Callable[[str, bool], Awaitable[dict[str, Any]]] | None = None
+    delete_rule: Callable[[str], Awaitable[dict[str, Any]]] | None = None
+    # Rein lesend: aktuelle Bedingungsauswertung (Engine.explain) als Trace-Baum je Instanz.
+    explain: Callable[[str], list[dict[str, Any]]] | None = None
+    ha_url: str | None = None  # Basis-URL von Home Assistant (http/https) für Deep Links
+
+
+class DecisionRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+
+
+class EnabledRequest(BaseModel):
+    enabled: bool
+
+
+class TriggerRequest(BaseModel):
+    phase: Literal["actions", "on_activate", "on_clear"] | None = None
+    instance_id: str | None = Field(default=None, max_length=200)
+
+
+# Zeitbasierte Trigger → Icon-Kategorie der UI (siehe ui/src/lib/RuleKind.svelte).
+_TIME_KINDS = {
+    "time": "clock",
+    "time_pattern": "pattern",
+    "cron": "pattern",
+    "interval": "interval",
+    "date": "date",
+    "sun": "sun",
+}
+
+
+def time_kinds(rule: Rule) -> list[str]:
+    """Zeitbasierte Trigger-Arten der Regel (leer = rein ereignis-/zustandsbasiert)."""
+    kinds: list[str] = []
+    for trig in rule.triggers or []:
+        kind = _TIME_KINDS.get(trig.type)
+        if kind and kind not in kinds:
+            kinds.append(kind)
+    return kinds
 
 
 def _status(rule: Rule) -> str:
@@ -71,6 +120,10 @@ def _roles(rule: Rule) -> dict[str, set[str]]:
     return {k: {e for e in v if "{{" not in e} for k, v in roles.items()}
 
 
+def _has_gate(rule: Rule) -> bool:
+    return rule.condition is not None or rule.active is not None
+
+
 def _last_fired(reader: UiReader) -> dict[str, str]:
     last: dict[str, str] = {}
     for run in reader.runs(None, MAX_RUNS):  # neueste zuerst
@@ -93,6 +146,7 @@ def _summary(
         "target": rule.alert.target if rule.alert else None,
         "severity": rule.alert.severity if rule.alert else None,
         "areas": areas,
+        "time_kinds": time_kinds(rule),
         "has_actions": bool(rule.actions or rule.on_activate or rule.on_clear),
         "alert_active": reader.alert_active(rule.id),
         "last_fired": last.get(rule.id),
@@ -208,6 +262,7 @@ def build_ui_router(reader: UiReader, token: str | None = None) -> APIRouter:
             "yaml": reader.rule_yaml(rule_id),
             "versions": reader.versions(rule_id),
             "entities": {k: sorted(v) for k, v in _roles(rule).items()},
+            "instance_ids": reader.instances(rule_id) if reader.instances else [rule_id],
         }
 
     @router.get("/rules/{rule_id}/graph")
@@ -249,6 +304,73 @@ def build_ui_router(reader: UiReader, token: str | None = None) -> APIRouter:
             old.splitlines(), new.splitlines(), f"v{from_}", f"v{to}", lineterm=""
         )
         return {"from": from_, "to": to, "diff": "\n".join(diff)}
+
+    @router.post("/rules/{rule_id}/decision")
+    async def rule_decision(rule_id: str, body: DecisionRequest) -> dict[str, Any]:
+        """Freigabe/Ablehnung einer Stufe-2-Regel direkt aus der UI (bewusste Ausnahme, siehe
+        Moduldocstring). Entspricht `bridge approve/reject`, nur mit `actor="ui"` im Audit."""
+        rule_of(rule_id)
+        if reader.decide_rule is None:
+            raise HTTPException(status_code=404, detail="approval via UI is disabled")
+        try:
+            return await reader.decide_rule(rule_id, body.decision)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/rules/{rule_id}/trigger")
+    async def rule_trigger(rule_id: str, body: TriggerRequest) -> dict[str, Any]:
+        """Manueller Testlauf: feuert die Aktionen sofort, Trigger/Bedingung werden übersprungen
+        (bewusste Ausnahme, siehe Moduldocstring). Noch nicht freigegebene Stufe-2-Regeln feuern
+        auch hier nur als Schattenregel – keine Umgehung der Freigabe-Pflicht."""
+        rule_of(rule_id)
+        if reader.trigger_rule is None:
+            raise HTTPException(status_code=404, detail="manual trigger via UI is disabled")
+        try:
+            return await reader.trigger_rule(rule_id, body.phase, body.instance_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @router.post("/rules/{rule_id}/enabled")
+    async def rule_enabled(rule_id: str, body: EnabledRequest) -> dict[str, Any]:
+        """Regel (de)aktivieren (bewusste Ausnahme): läuft über `RuleManager.set_enabled`, also
+        durch die Validierungs-Pipeline; Aktivieren einer Stufe-2-Regel braucht weiter Freigabe."""
+        rule_of(rule_id)
+        if reader.set_enabled is None:
+            raise HTTPException(status_code=404, detail="enable/disable via UI is disabled")
+        try:
+            return await reader.set_enabled(rule_id, body.enabled)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/rules/{rule_id}/delete")
+    async def rule_delete(rule_id: str) -> dict[str, Any]:
+        """Regel löschen (bewusste Ausnahme): Soft-Delete über `RuleManager.delete`, die
+        Versionshistorie bleibt, die Regel ist per Rollback wiederherstellbar."""
+        rule_of(rule_id)
+        if reader.delete_rule is None:
+            raise HTTPException(status_code=404, detail="delete via UI is disabled")
+        try:
+            return await reader.delete_rule(rule_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.get("/rules/{rule_id}/conditions")
+    async def rule_conditions(rule_id: str) -> dict[str, Any]:
+        """Aktuelle Auswertung der Bedingungen (read-only, ohne Seiteneffekte)."""
+        rule_of(rule_id)
+        if reader.explain is None:
+            raise HTTPException(status_code=404, detail="condition check is disabled")
+        instances = reader.explain(rule_id)
+        return {
+            "rule_id": rule_id,
+            "at": reader.now().isoformat(),
+            "has_conditions": bool(_has_gate(rule_of(rule_id))),
+            "instances": instances,
+        }
+
+    @router.get("/config")
+    async def config() -> dict[str, Any]:
+        return {"ha_url": reader.ha_url}
 
     @router.get("/entities")
     async def entities() -> dict[str, Any]:

@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
 
 const rule = {
-  id: 'regen_alert', title: 'Regen', intent: 'Warne bei Regen', status: 'active', tier: 0, tags: ['wetter'],
+  id: 'regen_alert', title: 'Regen', intent: 'Warne bei Regen', status: 'active', tier: 0, time_kinds: ['sun'], tags: ['wetter'],
   created_by: 'claude', version: 2, target: 'zone.hof', severity: 'warning', areas: ['Hof'],
   has_actions: false, alert_active: true, last_fired: '2026-01-10T11:00:00+00:00'
 };
@@ -78,7 +78,8 @@ test('list, detail, trace, devices and overview render without writes', async ({
 
   await page.goto('/');
   await expect(page.getByTestId('rule-table')).toContainText('Regen');
-  await expect(page.getByTestId('rule-table')).toContainText('Stufe 2');
+  await expect(page.getByTestId('rule-table')).not.toContainText('Stufe');
+  await expect(page.getByTestId('rule-kind').first()).toHaveAttribute('data-kind', 'time');
   await expect(page.getByTestId('alert-count')).toHaveText('1 Alert(s)');
 
   await page.getByRole('link', { name: 'Regen', exact: true }).first().click();

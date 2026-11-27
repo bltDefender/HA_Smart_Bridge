@@ -1,5 +1,6 @@
-// Nur lesende Aufrufe: es gibt ausschließlich GET. Ein Token kommt aus ?token= und bleibt
-// in sessionStorage (keine Cookies).
+// Überwiegend lesende Aufrufe (GET). Zwei bewusste Ausnahmen (Freigabe/Testlauf, siehe
+// routes.py) nutzen post(). Ein Token kommt aus ?token= und bleibt in sessionStorage (keine
+// Cookies).
 const KEY = 'smart-bridge-ui-token';
 
 export function token(): string | null {
@@ -21,6 +22,18 @@ export async function get<T>(path: string, params: Record<string, string | numbe
   const t = token();
   const res = await fetch(apiUrl(path, params), { headers: t ? { Authorization: `Bearer ${t}` } : {} });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return (await res.json()) as T;
+}
+
+export async function post<T>(path: string, body: unknown = {}): Promise<T> {
+  const t = token();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (t) headers.Authorization = `Bearer ${t}`;
+  const res = await fetch(apiUrl(path), { method: 'POST', headers, body: JSON.stringify(body) });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(detail.detail ?? `${res.status} ${res.statusText}`);
+  }
   return (await res.json()) as T;
 }
 

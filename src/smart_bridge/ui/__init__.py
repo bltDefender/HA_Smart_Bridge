@@ -1,4 +1,4 @@
-"""Read-only UI-Backend: RuleGraph-Builder und `/ui/api`."""
+"""UI-Backend: RuleGraph-Builder und `/ui/api` (überwiegend lesend, siehe routes.py)."""
 
 from .graph import build_graph
 from .routes import PREFIX, UiReader, build_ui_router

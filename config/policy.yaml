@@ -11,7 +11,7 @@ tier1:                         # sofort aktiv (mit Rate-Limit)
   deny_services: []
   deny_entities: []            # z. B. "switch.heizung_*"
   tools: []                    # erlaubte ha_tool-Namen
-  mqtt_topics: []              # erlaubte mqtt_publish-Topics (Glob)
+  mqtt_topics: ["cmnd/Rollladen/+/TuyaSend2"]              # erlaubte mqtt_publish-Topics (Glob)
   webhook_urls: []
 tier2:                         # Shadow bis zur Freigabe
   services: ["lock.*", "alarm_control_panel.*", "climate.*", "valve.*"]

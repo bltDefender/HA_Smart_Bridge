@@ -12,8 +12,18 @@
 Shadow-Regeln werten Bedingungen aus, Aktionen werden nur geloggt und als Alert „Schattenregel hätte … ausgelöst“ gezeigt. Aktivierung:
 - `bridge pending` · `bridge approve <id>` · `bridge reject <id>` (`docker compose exec bridge ...`)
 - oder HA-Benachrichtigung mit Buttons (`APPROVAL_NOTIFY_SERVICE`, `BRIDGE_PUBLIC_URL`) → signierter, einmal nutzbarer Link `/api/approvals/{token}` (GET zeigt nur eine Bestätigungsseite, POST löst ein). Tokens laufen nach `APPROVAL_TTL_HOURS` ab.
+- oder per UI-Button (`POST /ui/api/rules/{id}/decision`, bewusste Schreib-Ausnahme vom
+  read-only-Grundsatz, siehe `docs/architecture.md` und `docs/ui.md`). Audit-Actor ist dabei `"ui"`
+  statt `"cli"`, ansonsten identischer Weg über `RuleManager.decide()` → `ApprovalStore.decide()`.
 
-Die Freigabe gilt für den Inhaltshash der Regel (ohne `intent`, `title`, `tags`, `version`, `status`, `locked`, `enabled`). Ändert sich Logik oder Aktion, fällt die Regel zurück auf `shadow`. Beides schreibt Audit-Einträge; MCP und UI haben keinen Zugriff.
+Die Freigabe gilt für den Inhaltshash der Regel (ohne `intent`, `title`, `tags`, `version`, `status`, `locked`, `enabled`). Ändert sich Logik oder Aktion, fällt die Regel zurück auf `shadow`. Beides schreibt Audit-Einträge; MCP hat keinen Zugriff.
+
+Unabhängig von der Freigabe gibt es in der UI einen manuellen Testlauf (`POST
+/ui/api/rules/{id}/trigger`): er feuert die Aktionen einer Regel sofort über denselben
+`ActionExecutor`, ohne auf Trigger/Bedingung zu warten. Das ist ebenfalls eine bewusste
+Schreib-Ausnahme, umgeht aber nicht die Freigabe-Pflicht: eine noch nicht freigegebene
+Stufe-2-Regel feuert auch beim Testlauf nur als Schattenregel (`shadow: true` in der Antwort,
+keine echte Aktion).
 
 ## Schutzmechanismen
 - **Pipeline** (jede Änderung, atomar): Schema/Pydantic → Entity-Existenz (mit Vorschlägen) → Modell-Ziele (Warnung) → Dubletten/Konflikte → Pflicht-Backtest → Stufe. Konflikte blockieren nur auf Stufe 2.

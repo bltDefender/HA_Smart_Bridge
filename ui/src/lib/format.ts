@@ -1,4 +1,5 @@
-export const TIER_LABEL = ['Stufe 0', 'Stufe 1', 'Stufe 2'];
+import type { TraceNode } from './types';
+
 export const STATUS_LABEL: Record<string, string> = {
   active: 'aktiv',
   disabled: 'deaktiviert',
@@ -75,3 +76,37 @@ export function lastDays(days: number, now: Date = new Date()): string[] {
   }
   return out;
 }
+
+export interface CondLeaf {
+  kind: string;
+  result: boolean | null;
+  detail: string;
+  path: string[];
+}
+
+const GROUP = { and: 'UND', or: 'ODER', not: 'NICHT' } as Record<string, string>;
+export const COND_LABEL: Record<string, string> = {
+  state: 'Zustand',
+  numeric_state: 'Zahlenwert',
+  template: 'Template',
+  time_window: 'Zeitfenster',
+  sun: 'Sonnenstand',
+  workday: 'Werktag'
+};
+
+// Flacht den Trace-Baum auf einzelne Bedingungen ab (Blätter), mit Pfad der Gruppen darüber.
+export function condLeaves(node: TraceNode, path: string[] = []): CondLeaf[] {
+  if (node.kind in GROUP || node.kind === 'rule') {
+    const next = node.kind === 'rule' ? path : [...path, GROUP[node.kind]];
+    return node.children.flatMap((c) => condLeaves(c, next));
+  }
+  return [{ kind: node.kind, result: node.result, detail: node.detail, path }];
+}
+
+export const TIME_KIND_LABEL: Record<string, string> = {
+  clock: 'Uhrzeit',
+  interval: 'Intervall',
+  pattern: 'Zeitmuster (Cron/Pattern)',
+  date: 'Datum',
+  sun: 'Sonnenstand (Auf-/Untergang)'
+};

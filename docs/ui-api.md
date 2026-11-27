@@ -1,15 +1,26 @@
-# UI-API (read-only)
+# UI-API (überwiegend read-only)
 
-Alle Routen liegen unter `/ui/api` und akzeptieren nur `GET`/`HEAD`. Ein Test enumeriert alle `/ui`-Routen und wertet jede andere Methode als Fehler. Optional schützt `UI_TOKEN` (bzw. `UI_TOKEN_FILE`) per `Authorization: Bearer …`, für EventSource auch als `?token=`.
+Alle Routen liegen unter `/ui/api`. Bis auf vier bewusste Ausnahmen (`POST .../decision`,
+`.../trigger`, `.../enabled`, `.../delete`, siehe unten) akzeptieren alle Routen nur `GET`/`HEAD`. Ein Test enumeriert alle
+`/ui`-Routen und wertet jede andere Methode/jeden anderen Pfad als Fehler
+(`test_all_ui_routes_are_get_or_head_only_except_decision_and_trigger`). Optional schützt
+`UI_TOKEN` (bzw. `UI_TOKEN_FILE`) per `Authorization: Bearer …`, für EventSource auch als `?token=`
+– das gilt auch für die beiden Schreib-Routen.
 
 ## Endpunkte
 | Pfad | Inhalt |
 |---|---|
 | `/rules` | Liste; Filter `q` (semantisch über den Katalog, sonst Text), `area`, `tag`, `tier`, `status`, `created_by` |
-| `/rules/{id}` | Metadaten, YAML (read-only), `intent` |
+| `/rules/{id}` | Metadaten, YAML (read-only), `intent`, `instance_ids` (geladene Engine-Instanzen, bei `per_entity` mehrere) |
 | `/rules/{id}/graph?run_id=` | `{rule_id, nodes, edges, layout_hints[, run]}` |
 | `/rules/{id}/runs` | letzte Läufe aus `rule_runs` |
 | `/rules/{id}/versions`, `/rules/{id}/diff?from=&to=` | Versionshistorie, Unified Diff |
+| `POST /rules/{id}/decision` | Freigabe/Ablehnung (`{"decision": "approved"\|"rejected"}`); nur Stufe 2, sonst 400; auditiert `actor="ui"`, entspricht `bridge approve/reject` |
+| `POST /rules/{id}/trigger` | Testlauf (`{"phase"?, "instance_id"?}`); feuert Aktionen sofort über den `ActionExecutor`, überspringt Trigger/Bedingung, nicht aber die Stufe-2-Freigabe (`shadow: true` bei noch nicht freigegebenen Regeln); 404 bei unbekannter Regel/Instanz/Phase ohne Aktionen |
+| `POST /rules/{id}/enabled` | Deaktivieren/Aktivieren (`{"enabled": bool}`); läuft über `RuleManager.set_enabled` (Validierungs-Pipeline, Stufe-2-Regeln brauchen nach dem Aktivieren weiter Freigabe); auditiert `actor="ui"`; 400 bei gesperrter (`locked`) Regel |
+| `POST /rules/{id}/delete` | Löschen per Soft-Delete (`RuleManager.delete`), Versionshistorie bleibt, per Rollback wiederherstellbar; auditiert `actor="ui"` |
+| `GET /rules/{id}/conditions` | Read-only: aktuelle Bedingungsauswertung (`Engine.explain`) je geladener Instanz als Trace-Baum `{kind, result, detail, children}`; `result` true/false/null (unbekannt) |
+| `GET /config` | `{"ha_url"}`: HTTP(S)-Basis-URL von Home Assistant, abgeleitet aus `HA_URL` (für Deep Links), sonst `null` |
 | `/entities`, `/entities/{id}/rules` | Geräte-Ansicht (Rollen: trigger, condition, action, alert) |
 | `/overview` | Gruppen nach Area/Tag/Ziel, Heatmap, Shadow-/Fehler-Regeln |
 | `/events` | SSE: `hello`, `state`, `run`, `alerts` (nur Änderungen) |

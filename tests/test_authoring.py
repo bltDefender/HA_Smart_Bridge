@@ -399,6 +399,39 @@ async def test_tier2_rule_written_as_file_is_also_shadow(tmp_path: Path) -> None
     assert env.status("door") == "shadow"
 
 
+async def test_manager_decide_approves_without_extra_scan(tmp_path: Path) -> None:
+    """`decide()` ist der Freigabeweg für `/ui/api` (siehe api.py); reloadet selbst, kein
+    zusätzlicher `scan()` nötig wie nach `env.approvals.decide(...)` direkt."""
+    env = build(tmp_path)
+    await env.manager.startup()
+    await env.manager.create(LOCK_RULE, "Verriegle die Tür")
+    result = await env.manager.decide("door", "approved", "ui")
+    assert result == {"rule_id": "door", "decision": "approved", "status": "active"}
+    assert env.status("door") == "active"
+    assert ("ui", "rule_approved", "door", "ok") in env.audit_rows()
+
+
+async def test_manager_decide_rejects_and_disables(tmp_path: Path) -> None:
+    env = build(tmp_path)
+    await env.manager.startup()
+    await env.manager.create(LOCK_RULE, "Verriegle die Tür")
+    result = await env.manager.decide("door", "rejected", "ui")
+    assert result["status"] == "disabled"
+    assert env.status("door") == "disabled"
+
+
+async def test_manager_decide_rejects_unknown_rule_and_non_tier2(tmp_path: Path) -> None:
+    env = build(tmp_path)
+    await env.manager.startup()
+    await env.manager.create(LOCK_RULE, "Verriegle die Tür")  # tier 2
+    (env.rules_dir / "a.yaml").write_text(ALERT_ONLY)  # tier 0 (alert-only)
+    await env.manager.scan()
+    with pytest.raises(AuthoringError, match="not found"):
+        await env.manager.decide("nope", "approved", "ui")
+    with pytest.raises(AuthoringError, match="not tier 2"):
+        await env.manager.decide("batt", "approved", "ui")
+
+
 # --- Datei-Watcher -------------------------------------------------------------------------------
 
 
@@ -568,3 +601,26 @@ async def test_write_service_rate_limit_and_validation(tmp_path: Path) -> None:
         await writes.delete_rule("batt")
     clock[0] += timedelta(hours=2)
     assert (await writes.delete_rule("batt"))["deleted"] is True
+
+
+async def test_manager_disable_enable_delete_with_ui_actor_and_rollback(tmp_path: Path) -> None:
+    """UI-Pfad (`actor="ui"`): Deaktivieren/Aktivieren/Löschen laufen über den Manager, werden
+    mit dem UI-Actor auditiert, und ein gelöschte Regel ist per Rollback wiederherstellbar."""
+    env = build(tmp_path)
+    await env.manager.startup()
+    await env.manager.create(ALERT_ONLY, "Warne")
+    rid = next(iter(env.manager.final))
+    await env.manager.set_enabled(rid, False, "ui")
+    assert env.manager.final[rid].enabled is False
+    await env.manager.set_enabled(rid, True, "ui")
+    assert env.manager.final[rid].enabled is True
+    assert await env.manager.delete(rid, "ui") == {
+        "rule_id": rid,
+        "deleted": True,
+        "restorable": True,
+    }
+    assert rid not in env.manager.final
+    actions = {a for actor, a, r, _ in env.audit_rows() if actor == "ui" and r == rid}
+    assert {"rule_disable", "rule_enable", "rule_delete"} <= actions
+    await env.manager.rollback(rid, 1)
+    assert rid in env.manager.final

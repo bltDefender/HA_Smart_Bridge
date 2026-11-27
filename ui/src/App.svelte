@@ -18,17 +18,20 @@
   const view = $derived(parts[0] ?? 'rules-list');
 </script>
 
-<header>
-  <strong>smart-bridge</strong>
-  <nav>
+<div class="lcars">
+  <div class="l-elbow">smart-bridge</div>
+  <div class="l-top">
+    <div class="l-title">Bridge-Kontrolle</div>
+    <div class="l-cap" class:on={live.connected} title="Live-Updates (SSE)">{live.connected ? 'live' : 'offline'}</div>
+    <div class="l-cap" class:alert={live.alerts.length > 0} data-testid="alert-count">{live.alerts.length} Alert(s)</div>
+  </div>
+  <nav class="l-side">
     <a href="#/" class:on={view === 'rules-list'}>Regeln</a>
     <a href="#/devices" class:on={view === 'devices'}>Geräte</a>
     <a href="#/overview" class:on={view === 'overview'}>Übersicht</a>
     <a href="#/admin" class:on={view === 'admin'}>Administration</a>
+    <div class="l-fill"></div>
   </nav>
-  <span class="live" class:on={live.connected} title="Live-Updates (SSE)">● {live.connected ? 'live' : 'offline'}</span>
-  <span class="alerts" data-testid="alert-count">{live.alerts.length} Alert(s)</span>
-</header>
 <main>
   {#if view === 'rules'}
     {#key parts[1]}<RuleDetail id={parts[1] ?? ''} />{/key}
@@ -42,3 +45,4 @@
     <RuleList />
   {/if}
 </main>
+</div>

@@ -4,6 +4,8 @@
   `file`). Ungültig → letzte gültige Version bleibt aktiv, Fehler erscheint als Alert.
 - MCP: `create/update/set_enabled/delete/rollback`; `locked` gilt nur hier.
 - Status wird immer von der Bridge berechnet (Stufe 2 → `shadow`, bis freigegeben).
+- `decide()`: Freigabe/Ablehnung einer Stufe-2-Regel. Bewusste, auditierte Ausnahme vom
+  read-only-Grundsatz der UI (siehe docs/architecture.md) – zusätzlich zu CLI/Webhook nutzbar.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from typing import Any
 
 from ruamel.yaml import YAML
 
-from ..approvals import ApprovalStore, rule_hash
+from ..approvals import ApprovalStore, Decision, rule_hash
 from ..audit import AuditLog
 from ..rules import parse_rules_text
 from ..rules.models import Rule
@@ -309,6 +311,7 @@ class RuleManager:
         action: str,
         check: bool = True,
         need_intent: bool = True,
+        actor: str = "claude-mcp",
     ) -> dict[str, Any]:
         doc = YAML().load(text)
         items = doc.get("rules") if hasattr(doc, "get") else None
@@ -336,10 +339,10 @@ class RuleManager:
         before_text = dump_rules([before]) if before is not None else ""
         path = self.repo.write_rule(rid, item)
         self.repo.purge_deleted(rid)
-        self.repo.commit(message, "claude-mcp", paths=[path.name])
+        self.repo.commit(message, actor, paths=[path.name])
         self._finish_write(path, rid)
         self._audit.record(
-            "claude-mcp",
+            actor,
             action,
             rid,
             {"diff": _diff(before_text, final_text), "tier": report.tier},
@@ -386,7 +389,9 @@ class RuleManager:
                 rule_yaml, rule_id=rule_id, intent=intent, message=intent, action="rule_update"
             )
 
-    async def set_enabled(self, rule_id: str, enabled: bool) -> dict[str, Any]:
+    async def set_enabled(
+        self, rule_id: str, enabled: bool, actor: str = "claude-mcp"
+    ) -> dict[str, Any]:
         async with self.lock:
             self._check_locked(rule_id)
             item = self.repo.read_item(rule_id)
@@ -402,16 +407,17 @@ class RuleManager:
                 action="rule_enable" if enabled else "rule_disable",
                 check=enabled,
                 need_intent=False,
+                actor=actor,
             )
 
-    async def delete(self, rule_id: str) -> dict[str, Any]:
+    async def delete(self, rule_id: str, actor: str = "claude-mcp") -> dict[str, Any]:
         async with self.lock:
             self._check_locked(rule_id)
             before = self.repo.read_item(rule_id)
             name = self._file_of(rule_id)
             self.repo.soft_delete(rule_id)
             assert name is not None
-            self.repo.commit(f"delete {rule_id}", "claude-mcp")
+            self.repo.commit(f"delete {rule_id}", actor)
             path = self.repo.dir / name
             if path.exists():
                 text = path.read_text(encoding="utf-8")
@@ -422,7 +428,7 @@ class RuleManager:
                 self._seen.pop(name, None)
             self.breaker.clear(rule_id)
             self._audit.record(
-                "claude-mcp",
+                actor,
                 "rule_delete",
                 rule_id,
                 {"diff": _diff(dump_rules([before]) if before is not None else "", "")},
@@ -447,6 +453,24 @@ class RuleManager:
                 action="rule_rollback",
                 need_intent=False,
             )
+
+    async def decide(self, rule_id: str, decision: Decision, actor: str) -> dict[str, Any]:
+        """Freigabe/Ablehnung einer Stufe-2-Regel (wie `bridge approve/reject`, hier zusätzlich
+        für Aufrufer außerhalb der CLI, z. B. `/ui/api`, mit eigenem `actor` fürs Audit-Log)."""
+        async with self.lock:
+            rule = self.raw(rule_id)
+            if rule is None:
+                raise AuthoringError(f"rule {rule_id!r} not found")
+            if self.pipeline.tier(rule) != 2:
+                raise AuthoringError(f"rule {rule_id!r} is not tier 2 (no approval needed)")
+            self.approvals.decide(rule, decision, actor)
+            await self._reload()
+            final = self.final.get(rule_id)
+            return {
+                "rule_id": rule_id,
+                "decision": decision,
+                "status": final.status if final else "unknown",
+            }
 
 
 def _first_id(text: str) -> str | None:

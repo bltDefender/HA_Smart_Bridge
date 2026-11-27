@@ -14,7 +14,8 @@ flowchart LR
     RE --> EX[Executor: HA-MCP / WS / MQTT / Webhook]
     RE --> RR[(rule_runs)]
     AS --> PUB[MQTT-Discovery-Publisher]
-    RR --> RG[RuleGraph-Builder] --> UI[Read-only UI]
+    RR --> RG[RuleGraph-Builder] --> UI[UI: überwiegend read-only]
+    UI -.Freigabe/Testlauf.-> EX
     CAT[(Qdrant-Katalog)] -.Lesehilfe.-> MCP[MCP-Server]
     MCP --> RE
 ```
@@ -27,10 +28,21 @@ flowchart LR
 - Der Katalog ist eine reine Lesehilfe. Regelauswertung und Aktionen hängen nie davon ab.
 - HA-Ausfall: Reconnect mit Backoff, letzter Zustand bleibt gültig, Entities werden `stale`. Stale-Wechsel sind keine Zustandsänderung.
 - Zeitlogik nur mit tz-aware Datetimes (Standard `Europe/Berlin`).
-- `/ui` ist strikt read-only. Einzige Ausnahme: `admin` (`/admin/api`, eigener `ADMIN_TOKEN`) schreibt
-  gezielt Name/Raum in die HA-Registry zurück – reine Metadaten, auditiert, ohne Freigabe-Pipeline
-  und ohne Bezug zur RuleEngine. Dieselbe Ausnahme gilt für die `admin_*`-Tools im MCP-Server
-  (siehe `docs/mcp.md`), ebenfalls über `ADMIN_TOKEN` freigeschaltet.
+- `/ui` ist überwiegend read-only. Drei bewusste, auditierte Ausnahmen:
+  1. `admin` (`/admin/api`, eigener `ADMIN_TOKEN`) schreibt gezielt Name/Raum in die HA-Registry
+     zurück – reine Metadaten, ohne Freigabe-Pipeline und ohne Bezug zur RuleEngine. Dieselbe
+     Ausnahme gilt für die `admin_*`-Tools im MCP-Server (siehe `docs/mcp.md`).
+  2. `POST /ui/api/rules/{id}/decision` (Freigabe/Ablehnung einer Stufe-2-Regel, entspricht
+     `bridge approve/reject` mit `actor="ui"`, via `RuleManager.decide()`).
+  3. `POST /ui/api/rules/{id}/trigger` (manueller Testlauf: feuert Aktionen sofort über denselben
+     `ActionExecutor` wie ein echter Trigger, überspringt nur Trigger/Bedingung – nicht Modus,
+     Rate-Limit, Circuit-Breaker oder die Stufe-2-Freigabe: eine noch nicht freigegebene Regel
+     feuert auch hier nur als Schattenlauf).
+  4. `POST /ui/api/rules/{id}/enabled` und `POST .../delete` (Deaktivieren/Aktivieren und
+     Soft-Delete aus der Regelansicht, via `RuleManager.set_enabled()`/`delete()` mit
+     `actor="ui"`; laufen durch die Validierungs-Pipeline, Löschen ist per Rollback umkehrbar).
+  Rein lesend kommen `GET .../conditions` (aktuelle Bedingungsauswertung) und `GET /config`
+  (HA-Basis-URL für Deep Links) hinzu. Alle anderen `/ui/*`-Routen bleiben `GET`/`HEAD`, per Test erzwungen (`test_all_ui_routes_are_get_or_head_only_except_decision_and_trigger`).
 
 ## Modulstruktur (`src/smart_bridge/`)
 

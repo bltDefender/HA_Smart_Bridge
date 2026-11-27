@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffClass, escapeHtml, heat, highlightYaml, lastDays } from './format';
+import { condLeaves, diffClass, escapeHtml, heat, highlightYaml, lastDays } from './format';
 
 describe('highlightYaml', () => {
   it('escapes markup before highlighting', () => {
@@ -31,4 +31,22 @@ describe('helpers', () => {
     expect(lastDays(3, new Date('2026-03-01T10:00:00Z'))).toEqual(['2026-02-27', '2026-02-28', '2026-03-01']);
   });
   it('escapes html', () => expect(escapeHtml('<a&b>')).toBe('&lt;a&amp;b&gt;'));
+});
+
+describe('condLeaves', () => {
+  it('flattens the trace tree into conditions with group path', () => {
+    const t = {
+      kind: 'rule', result: false, detail: '', children: [
+        { kind: 'time_window', result: true, detail: '', children: [] },
+        { kind: 'or', result: false, detail: '', children: [
+          { kind: 'state', result: false, detail: "light.a='off' in ['on']", children: [] },
+          { kind: 'not', result: null, detail: '', children: [{ kind: 'sun', result: null, detail: '', children: [] }] }
+        ] }
+      ]
+    };
+    const l = condLeaves(t);
+    expect(l.map((x) => [x.kind, x.result, x.path.join('>')])).toEqual([
+      ['time_window', true, ''], ['state', false, 'ODER'], ['sun', null, 'ODER>NICHT']
+    ]);
+  });
 });

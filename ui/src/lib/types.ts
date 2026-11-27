@@ -14,12 +14,28 @@ export interface RuleSummary {
   alert_active: boolean;
   last_fired: string | null;
   roles?: string[];
+  time_kinds: string[];
 }
 
 export interface RuleDetail extends RuleSummary {
   yaml: string;
   versions: { version: number; [k: string]: unknown }[];
   entities: Record<string, string[]>;
+  instance_ids: string[];
+}
+
+export interface RuleDecisionResult {
+  rule_id: string;
+  decision: 'approved' | 'rejected';
+  status: string;
+}
+
+export interface RuleTriggerResult {
+  rule_id: string;
+  phase: string;
+  shadow: boolean;
+  result: string;
+  run_id: string;
 }
 
 export interface GraphNode {
@@ -107,4 +123,18 @@ export interface Overview {
   heatmap: { days: number; since: string; rules: Record<string, Record<string, number>> };
   highlight: { shadow: string[]; error: string[] };
   rules: RuleSummary[];
+}
+
+export interface TraceNode {
+  kind: string;
+  result: boolean | null;
+  detail: string;
+  children: TraceNode[];
+}
+
+export interface ConditionCheck {
+  rule_id: string;
+  at: string;
+  has_conditions: boolean;
+  instances: { instance_id: string; trace: TraceNode }[];
 }

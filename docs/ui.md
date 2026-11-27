@@ -1,14 +1,52 @@
-# Web-UI (read-only)
+# Web-UI (überwiegend read-only)
 
 Svelte + Vite, `@xyflow/svelte` (Darstellung), `elkjs` (Layout), komplett offline (kein CDN). Das Frontend rendert nur den Graphen aus `GET /ui/api/rules/{id}/graph`; es enthält keine Regel-Logik (siehe `docs/ui-api.md`).
 
 ## Ansichten (Hash-Routing)
-- `#/` Regelliste: Suche (semantisch), Filter Area/Tag/Stufe/Status/`created_by`
-- `#/rules/{id}` Flow, Intent, YAML (Highlighting), Versions-Diff, Läufe; „Trace“ hebt den genommenen Pfad hervor
+- `#/` Regelliste: Suche (semantisch), Filter Area/Tag/Stufe/Status/`created_by`; oben ein Banner
+  mit Regeln, die auf Freigabe warten (Status `shadow`), inklusive Freigeben-/Ablehnen-Knopf
+- `#/rules/{id}` Flow, Intent, YAML (Highlighting), Versions-Diff, Läufe; „Trace“ hebt den genommenen Pfad hervor; Freigeben/Ablehnen-Knopf (nur bei Status `shadow`) und Testlauf-Knopf, siehe unten
 - `#/devices/{entity_id}` Regeln je Entity (Trigger, Bedingung, Ziel, Alert)
 - `#/overview` Gruppen nach Area/Tag/Ziel, Heatmap (UTC-Tage), Shadow-/Fehler-Regeln
-- `#/admin` Administrationsmodus: einziger Schreibzugriff der UI, siehe unten
+- `#/admin` Administrationsmodus: siehe unten
 - Live-Updates per SSE (`/ui/api/events`)
+
+## LCARS-Oberfläche
+
+Die UI ist im Stil des Star-Trek-LCARS-Systems gestaltet (Ellbogen, Pillen-Buttons, Pastellfarben,
+Großbuchstaben; keine externen Schriften). Reine Darstellung, Logik bleibt im Backend.
+
+- **Regel-Icon** vor jeder Regel: Verzweigungs-Symbol = regelbasiert (Zustand/Ereignis), Uhr =
+  zeitbasiert. Bei Zeitregeln kommen je Trigger-Art gestapelte Zusatz-Icons dazu: Intervall (`interval`),
+  Sonne (`sun`: Sonnenauf-/untergang), Raster (`time_pattern`/`cron`), Kalender (`date`). Das Backend
+  liefert dafür `time_kinds` je Regel; die Listenansicht filtert nach „Art“. Die Stufe wird in der
+  Regelansicht nicht mehr angezeigt (Stufe-2-Freigabe bleibt über den Status `shadow` sichtbar).
+- **Aktionsleiste** in der Regelansicht: *Deaktivieren/Aktivieren*, *Testen* (Dialog mit Bestätigung),
+  *Bedingungen prüfen* (Dialog: getroffene ✔ / nicht getroffene ✘ / unbekannte ? Bedingungen,
+  `GET .../conditions`) und *Löschen* (Dialog mit Bestätigung, Soft-Delete).
+- **Geräte**: Jede Entity hat einen „HA ↗“-Link in die Home-Assistant-Oberfläche
+  (`<HA-Basis>/config/entities?search=<entity_id>`, plus Verlauf `/history?entity_id=`). Die Basis-URL
+  wird aus `HA_URL` abgeleitet (`ws://host:8123/api/websocket` → `http://host:8123`); ohne `HA_URL`
+  entfallen die Links.
+
+## Freigabe und Testlauf aus der Regelansicht
+
+Zwei weitere bewusste Ausnahmen vom read-only-Grundsatz (siehe `docs/architecture.md`,
+`docs/policy.md`), beide auditiert mit `actor="ui"`:
+
+- **Freigeben/Ablehnen** (`POST /ui/api/rules/{id}/decision`, Body `{"decision": "approved"}` oder
+  `{"decision": "rejected"}`): entspricht `bridge approve/reject`, nur direkt aus der UI. Nur für
+  Stufe-2-Regeln sinnvoll (sonst 400). Geht über `RuleManager.decide()`, l\u00e4dt die Engine danach
+  sofort neu – kein separater Scan nötig.
+- **Testlauf** (`POST /ui/api/rules/{id}/trigger`, optionaler Body `{"phase": "actions" |
+  "on_activate" | "on_clear", "instance_id": "..."}`): feuert die Aktionen der Regel sofort über
+  denselben `ActionExecutor` wie ein echter Trigger – Trigger und Bedingung werden übersprungen,
+  Modus/Rate-Limit/Circuit-Breaker bleiben wirksam. `instance_id` wählt bei `per_entity`-Regeln
+  (mehrere `instance_ids` in der Detailansicht) die konkrete Instanz, sonst wird die erste
+  passende genommen. Eine noch nicht freigegebene Stufe-2-Regel feuert auch hier nur als
+  Schattenlauf (Antwort `"shadow": true`, keine echte Aktion) – der Testlauf umgeht nur
+  Trigger/Bedingung, nicht die Freigabe-Pflicht. Die Antwort enthält `run_id`, `result` und
+  `shadow`, sodass die UI das Ergebnis direkt anzeigen kann.
 
 ## Administrationsmodus (`#/admin`)
 

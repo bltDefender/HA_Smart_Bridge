@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Response
@@ -19,9 +21,9 @@ from .adapters.ha_ws import HaWebSocket
 from .adapters.mqtt import MqttAdapter, aiomqtt_factory
 from .admin import AdminService, build_admin_router
 from .alerts import AlertPublisher, AlertStore, TargetCache
-from .approvals import ApprovalError, ApprovalStore, load_secret
+from .approvals import ApprovalError, ApprovalStore, Decision, load_secret
 from .audit import AuditLog
-from .authoring import CircuitBreaker, Pipeline, RuleManager, RuleRepository
+from .authoring import AuthoringError, CircuitBreaker, Pipeline, RuleManager, RuleRepository
 from .authoring.repository import RepositoryError
 from .catalog import (
     REGISTRY_EVENTS,
@@ -34,7 +36,8 @@ from .catalog import (
 )
 from .clock import utc_now
 from .engine import AsyncioTimers, Outcome, RuleEngine
-from .engine.outcomes import ActionsRequested, AlertActivated
+from .engine.conditions import TraceNode
+from .engine.outcomes import ActionsRequested, AlertActivated, Phase, TriggerInfo
 from .events import BridgeEvent
 from .executor import (
     ActionExecutor,
@@ -49,6 +52,7 @@ from .mcp_server import ReadService, WriteService, build_mcp, guarded_route
 from .metrics import BridgeMetrics
 from .policy import Policy
 from .rules import Rule, duplicate_ids, load_dir
+from .rules.models import Action
 from .scheduler import AstralSun, FireTimeStore, Scheduler, workday_provider
 from .scheduler.sun import sun_drift
 from .settings import Settings
@@ -109,6 +113,27 @@ def create_app(
         return {"status": status, "checks": results, "dry_run": cfg.dry_run}
 
     return app
+
+
+def ha_http_url(ws_url: str | None) -> str | None:
+    """`ws://host:8123/api/websocket` → `http://host:8123` (Basis für Deep Links in die HA-UI)."""
+    if not ws_url:
+        return None
+    parts = urlsplit(ws_url)
+    scheme = {"ws": "http", "wss": "https", "http": "http", "https": "https"}.get(parts.scheme)
+    if scheme is None or not parts.hostname:
+        return None
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    return f"{scheme}://{host}" + (f":{parts.port}" if parts.port else "")
+
+
+def _trace_json(node: TraceNode) -> dict[str, Any]:
+    return {
+        "kind": node.kind,
+        "result": node.result,
+        "detail": node.detail,
+        "children": [_trace_json(c) for c in node.children],
+    }
 
 
 def _load_rules(directory: Path, hashes: dict[str, str] | None = None) -> list[Rule]:
@@ -616,7 +641,94 @@ def app_factory() -> FastAPI:
         assert catalog is not None
         return [str(h["rule_id"]) for h in await catalog.search_rules(query, limit)]
 
-    # Der UI-Router bekommt nur lesende Funktionen, nie Executor, Manager oder MCP-Schreibtools.
+    def ui_instances(rule_id: str) -> list[str]:
+        """Aktuell in der Engine geladene Instanzen einer Regel (`per_entity`: mehrere IDs
+        `<id>__<entity>`, sonst `[rule_id]` falls aktiv geladen, sonst leer, z. B. disabled)."""
+        return sorted(
+            rid for rid, r in engine.rules.items() if rid == rule_id or r.parent_id == rule_id
+        )
+
+    async def ui_decide(rule_id: str, decision: str) -> dict[str, Any]:
+        if decision not in ("approved", "rejected"):
+            raise ValueError(f"unknown decision {decision!r}")
+        try:
+            return await manager.decide(rule_id, cast(Decision, decision), "ui")
+        except AuthoringError as exc:
+            raise ValueError(str(exc)) from exc
+
+    async def ui_trigger_rule(
+        rule_id: str, phase: str | None, instance_id: str | None
+    ) -> dict[str, Any]:
+        """Manueller Testlauf (siehe docs/architecture.md): feuert Aktionen sofort, ohne auf
+        Trigger/Bedingung zu warten. Läuft durch denselben Executor wie ein echter Trigger
+        (Modus, Rate-Limit, Circuit-Breaker bleiben wirksam); eine noch nicht freigegebene
+        Stufe-2-Regel feuert auch hier nur als Schattenregel (keine Umgehung der Freigabe)."""
+        candidates = [instance_id] if instance_id else ui_instances(rule_id)
+        rule = engine.rules.get(candidates[0]) if candidates else None
+        if rule is None:
+            raise LookupError(f"rule {rule_id!r} is not currently loaded (disabled or invalid?)")
+        options: dict[Phase, list[Action] | None] = {
+            "actions": rule.actions,
+            "on_activate": rule.on_activate,
+            "on_clear": rule.on_clear,
+        }
+        if phase is not None:
+            if phase not in options:
+                raise LookupError(f"unknown phase {phase!r}")
+            chosen: Phase = phase
+            actions = options[chosen]
+        else:
+            chosen, actions = next(((p, a) for p, a in options.items() if a), ("actions", None))
+        if not actions:
+            raise LookupError(f"rule {rule.id!r} has no actions for phase {chosen!r}")
+        info = TriggerInfo("manual", utc_now(), None, None, {"actor": "ui"})
+        trace = TraceNode("manual", None, "manuell ausgelöst (Testlauf), Bedingung übersprungen")
+        req = ActionsRequested(
+            rule.id,
+            uuid.uuid4().hex,
+            chosen,
+            tuple(actions),
+            info,
+            trace,
+            shadow=rule.status == "shadow",
+        )
+        record = await executor.run(req)
+        audit.record(
+            "ui",
+            "rule_trigger",
+            rule.id,
+            {"phase": chosen, "shadow": req.shadow, "run_id": record.run_id},
+        )
+        return {
+            "rule_id": rule.id,
+            "phase": chosen,
+            "shadow": req.shadow,
+            "result": record.result,
+            "run_id": record.run_id,
+        }
+
+    async def ui_set_enabled(rule_id: str, enabled: bool) -> dict[str, Any]:
+        try:
+            return await manager.set_enabled(rule_id, enabled, "ui")
+        except AuthoringError as exc:
+            raise ValueError(str(exc)) from exc
+
+    async def ui_delete(rule_id: str) -> dict[str, Any]:
+        try:
+            return await manager.delete(rule_id, "ui")
+        except AuthoringError as exc:
+            raise ValueError(str(exc)) from exc
+
+    def ui_explain(rule_id: str) -> list[dict[str, Any]]:
+        """Aktuelle Bedingungsauswertung je geladener Instanz (lesend, ohne Seiteneffekte)."""
+        return [
+            {"instance_id": rid, "trace": _trace_json(engine.explain(rid))}
+            for rid in ui_instances(rule_id)
+        ]
+
+    # Der UI-Router bekommt nur die hier definierten Funktionen, nie Executor/Manager direkt.
+    # Zwei davon (decide_rule, trigger_rule) sind bewusste, auditierte Schreib-Ausnahmen vom
+    # read-only-Grundsatz (siehe docs/architecture.md, docs/policy.md).
     ui_reader = UiReader(
         rules=lambda: dict(manager.final),
         tier=policy.tier_of,
@@ -634,6 +746,13 @@ def app_factory() -> FastAPI:
         alerts=lambda: [x.to_json(settings.zone) for x in alerts.alerts()],
         now=utc_now,
         search=ui_search if catalog else None,
+        instances=ui_instances,
+        decide_rule=ui_decide,
+        trigger_rule=ui_trigger_rule,
+        set_enabled=ui_set_enabled,
+        delete_rule=ui_delete,
+        explain=ui_explain,
+        ha_url=ha_http_url(settings.ha_url),
     )
     app.include_router(build_ui_router(ui_reader, settings.ui_token))
     mount_ui(app, resolve_dist(settings.ui_dist_dir), settings.ui_frame_ancestors)
