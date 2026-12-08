@@ -15,3 +15,7 @@ config/approvals/*
 ui/dist/
 ui/test-results/
 ui/playwright-report/
+
+# Lokale Editor-/Laufzeitdaten
+.vscode/
+config/rules/.deleted/
