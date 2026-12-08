@@ -1,0 +1,54 @@
+# Statestream-Filter der smart-bridge (UI: Tab „Filter“). Geräte werden beim
+# Erzeugen des HA-YAML in ihre Entities aufgelöst.
+include:
+  devices:
+    48a4bcd99c48f204d2a4fe383863d91b: 2ch switch Kristina
+    0be13a3d4c9302c7b19a760e1bbff45d: 2chtouchOG
+    dc2798ae4a963a8f71657396163c2bef: 2G Switch Flur
+    8bc44275f6dcdf5deee8577ce1aca33a: 3CH AZ Button
+    e19cad5518bb4727c045dea28f974841: alarm monitor
+    825691ca8260b437f3ea108f1d403fc7: anycubic_powermgr
+    6ad50fc654756ba3900b2bf7a9ae9744: 'AZ Kristina '
+    f18438a13d595519bd96ac1b2cb18d50: 'AZ MIRCO '
+    72f094e844ae80f727ae83d22662c299: BADEZIMMER 1
+    6dde01dd1a498a3ca87b67d664477730: Badezimmer 2
+    9b18c14186d1189a88cab8db10868d75: Basisstation
+    38d3b90139ac2d47984dd4537462b946: Baumbeleuchtung
+    909ef82eb8aa744d1450c2bc8dd6563f: Beleuchtung Tannenbaum
+    fa1bb06edcddf2f69bf1e7b95c7b68bb: 'Bewegungsmelder Gäste WC '
+    4110d896bd886dbb1df8709b621638ad: Bewegungsradar Küche
+    7f528c70a76ee3c18f58493124c1654f: Buffet
+    e4ba2084efdfc5b289d0633693c7d672: dachboden spot controller
+    6cb61c5252384adba93a33318e20e99e: dachboden spot controller
+    af37199a6d0b984f179e5ffdd47df3de: Deckenspot 1
+    6feb039c6dd693069c7d5dc0713ccc1f: Deckenspot 10
+    7b2b70650ab5b31a1de53ec11b483601: Deckenspot 12
+    312a97a701a9ef7a08cb9b3fe39b1738: Deckenspot 15
+    c3ebce458cec3cb99722fbdfd2a58540: Deckenspot 16
+    f3305e969a91361d367a1ea110b1a3b6: Deckenspot 2
+    a60eda9e0463e7cf5c554db9d864660c: Deckenspot 20
+    3503a788f7c5aa06c7f59be3daea3783: Deckenspot 3
+    aeda5ae1d2777be7f16ee6c2c8c9fed7: Deckenspot 4
+    d13cf05cef2ac4491685bb83cb820176: Deckenspot 6
+    c43b5f374ce6e5354a692dda263dac3b: Deckenspot 9
+    22cfd4d3c2a25e715c59a38588c31c1b: Deckenspot13
+    7384cb99f5614116e44fd772e97c2309: Deckenspot14
+    cbe076418b12ef460441f8216883a2c8: Deckenspot17
+    13f83be375ae2d483ae91d8663f8458f: Deckenspot18
+    2890166afb8ce7d94fe14257d8d213df: Deckenspot_5
+    eab3cd7efa55d551d070bf355525f20c: Deckenspot_8
+    abeaf198e91da60d8a7ec93936594e32: Drooff fire+
+    79440a5adb32b6f08d08e0213cbe23db: Esszimmerlicht
+    d7b5666b727962f17b4b6ed3b51e05af: evcc - Consumer db:18 [evcc]
+    e9667754a4fa5f81510376824be690d3: evcc - Home Battery db:14 [evcc]
+    c87f576a280efdb7f38cc5c1381369be: evcc - Home Battery db:16 [evcc]
+    25e5379295bfff0ac47ebb9ae5bafca3: evcc - Meter 'DB:15' [evcc]
+    8c3f0fce8dc97dc295bdda05bf9bf2a8: evcc - Meter 'DB:19' [evcc]
+    9579ab94f6db0c2c0009146ea6f136b2: evcc - Meter 'DB:20' [evcc]
+    675c50775e649f8234cea667772a040c: evcc - Meter 'DB:22' [evcc]
+    e259f5a0e16715f36d561dd7bb57d31e: evcc - Photovoltaic db:13 [evcc]
+    662088240ec9abe78e61a6ef234ecbb8: evcc ☀️🚘 Solar Charging [evcc]
+    9815fe4d823bf94ab62eef7f1eae1296: Fernbedienung 1
+    d29d73b54499cbc5d0dc80633a6bb371: Fernbedienung 1
+    dac47701bd23069851bf53d18f808ac8: Flur OG Licht
+  entities: []

@@ -146,6 +146,18 @@ class StateStore:
         await self._emit(changes)
         return changes
 
+    async def merge_all(self, states: Iterable[EntityState]) -> list[StateChange]:
+        """Teil-Sync (MQTT-Statestream): übernimmt die gelieferten Zustände und hebt dort `stale`
+        auf; alle anderen Entities bleiben mit letztem Wert erhalten (weiter `stale`)."""
+        changes = [
+            c
+            for s in states
+            if (c := self._apply(s.entity_id, s.state, s.attributes, s.last_changed)) is not None
+        ]
+        self._db.commit()
+        await self._emit(changes)
+        return changes
+
     def remove(self, entity_id: str) -> None:
         self._states.pop(entity_id, None)
         self._db.execute("DELETE FROM state_snapshot WHERE entity_id = ?", (entity_id,))

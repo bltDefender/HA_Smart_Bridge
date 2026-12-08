@@ -32,6 +32,7 @@ class FakeHa:
         self.drop_after_sync = True
         self.token = "good"
         self.service_calls: list[dict[str, Any]] = []
+        self.commands: list[str] = []
 
     async def handler(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse()
@@ -51,6 +52,7 @@ class FakeHa:
                 break
             cmd = msg.json()
             kind = cmd["type"]
+            self.commands.append(cmd.get("event_type") or kind)
             if kind == "subscribe_events":
                 if cmd["event_type"] == "state_changed":
                     sub_id = cmd["id"]
@@ -196,3 +198,35 @@ async def test_timed_out_command_is_removed_from_pending() -> None:
 
 async def _noop(_: BridgeEvent) -> None:
     return None
+
+
+async def test_without_state_sync_skips_states(ha: tuple[FakeHa, TestServer]) -> None:
+    """STATE_SOURCE=mqtt: WS abonniert kein state_changed, holt keine Zustände und
+    markiert beim Verbindungsverlust nichts stale (das macht der Statestream)."""
+    fake, server = ha
+    fake.drop_after_sync = False
+    store = StateStore()
+    await store.update("light.a", "on")
+
+    async def sink(_: BridgeEvent) -> None:
+        return None
+
+    adapter = HaWebSocket(
+        str(server.make_url("/ws")).replace("http", "ws"),
+        "good",
+        store,
+        sink,
+        events=("state_changed", "haus3d_targets"),
+        command_timeout=2,
+        sync_states=False,
+    )
+    task = asyncio.create_task(adapter.run())
+    try:
+        async with asyncio.timeout(5):
+            await adapter.synced.wait()
+        assert fake.commands == ["haus3d_targets"]
+        adapter._on_disconnect()
+        st = store.get("light.a")
+        assert st is not None and not st.stale
+    finally:
+        task.cancel()

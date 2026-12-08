@@ -24,6 +24,7 @@ DEFAULT_EVENTS = (
     "device_registry_updated",
     "area_registry_updated",
     "haus3d_targets",
+    "haus3d_command",
 )
 
 
@@ -57,10 +58,14 @@ class HaWebSocket:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         command_timeout: float = 10.0,
         metrics: BridgeMetrics | None = None,
+        sync_states: bool = True,
     ) -> None:
+        """`sync_states=False`: Zustände kommen aus einer anderen Quelle (MQTT-Statestream);
+        der WebSocket liefert dann nur Registry-/Sonder-Events und Dienstaufrufe."""
         self._url, self._token = url, token
+        self._sync_states = sync_states
         self._store, self._sink = store, sink
-        self._events = tuple(events)
+        self._events = tuple(e for e in events if sync_states or e != "state_changed")
         self._backoff = backoff or Backoff()
         self._sleep = sleep
         self._timeout = command_timeout
@@ -102,7 +107,8 @@ class HaWebSocket:
             if not fut.done():
                 fut.set_exception(HaConnectionError("disconnected"))
         self._pending.clear()
-        self._store.mark_all_stale()
+        if self._sync_states:
+            self._store.mark_all_stale()
 
     async def _session(self, session: aiohttp.ClientSession) -> None:
         async with session.ws_connect(self._url, heartbeat=30) as ws:
@@ -114,8 +120,9 @@ class HaWebSocket:
                 self._buffer = []
                 for event_type in self._events:
                     await self._command({"type": "subscribe_events", "event_type": event_type})
-                raw_states = await self._command({"type": "get_states"})
-                await self._store.replace_all(_entity_state(s) for s in raw_states)
+                if self._sync_states:
+                    raw_states = await self._command({"type": "get_states"})
+                    await self._store.replace_all(_entity_state(s) for s in raw_states)
                 buffered, self._buffer = self._buffer, None
                 for msg in buffered:
                     await self._handle_event(msg)

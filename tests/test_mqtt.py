@@ -37,7 +37,9 @@ class FakeClient:
     async def unsubscribe(self, topic: str) -> None:
         self.log.append(("unsub", topic))
 
-    async def publish(self, topic: str, payload: Any = None, retain: bool = False) -> None:
+    async def publish(
+        self, topic: str, payload: Any = None, qos: int = 0, retain: bool = False
+    ) -> None:
         self.log.append(("pub", (topic, payload, retain)))
 
     @property
@@ -156,3 +158,45 @@ async def test_short_mqtt_flaps_preserve_exponential_backoff() -> None:
     payload, _ = metrics.scrape()
     assert b"smart_bridge_mqtt_reconnects_total 3.0" in payload
     assert b"smart_bridge_mqtt_connection_attempts_total 3.0" in payload
+
+
+async def test_fixed_rule_and_dynamic_topics() -> None:
+    log: list[tuple[str, Any]] = []
+    connected = asyncio.Event()
+    dropped: list[bool] = []
+
+    async def on_connect() -> None:
+        connected.set()
+
+    async def sink(e: BridgeEvent) -> None:
+        return None
+
+    adapter = MqttAdapter(
+        lambda: FakeClient([], fail=False, log=log),
+        sink,
+        ["rule/#"],
+        on_connect=on_connect,
+        on_disconnect=lambda: dropped.append(True),
+        fixed_topics=["homeassistant/+/+/+"],
+    )
+    task = asyncio.create_task(adapter.run())
+    async with asyncio.timeout(5):
+        await connected.wait()
+    assert ("sub", "homeassistant/+/+/+") in log and ("sub", "rule/#") in log
+    await adapter.add_dynamic("stat/jal/#")
+    await adapter.add_dynamic("stat/jal/#")  # zweiter Client: kein zweites Abo
+    assert log.count(("sub", "stat/jal/#")) == 1
+    await adapter.set_topics([])  # Hot-Reload entfernt nur Regel-Filter
+    assert ("unsub", "rule/#") in log
+    assert ("unsub", "homeassistant/+/+/+") not in log
+    assert ("unsub", "stat/jal/#") not in log
+    await adapter.remove_dynamic("stat/jal/#")
+    assert ("unsub", "stat/jal/#") not in log
+    await adapter.remove_dynamic("stat/jal/#")
+    assert ("unsub", "stat/jal/#") in log
+    await adapter.publish("t", "p", qos=1)
+    assert ("pub", ("t", "p", False)) in log
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert dropped == [True]
