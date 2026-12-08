@@ -37,12 +37,13 @@ const traced = {
 
 async function mockApi(page: Page, writes: string[]) {
   page.on('request', (r: Request) => {
-    if (r.url().includes('/ui/api') && r.method() !== 'GET') writes.push(`${r.method()} ${r.url()}`);
+    if (r.url().includes('/api/') && r.method() !== 'GET') writes.push(`${r.method()} ${r.url()}`);
   });
   const json = (body: unknown) => ({ contentType: 'application/json', body: JSON.stringify(body) });
-  await page.route('**/ui/api/**', (route) => {
+  // Die UI ruft relativ "api/..." auf: unter /ui/ ist das /ui/api/..., in vite preview (Wurzel) /api/...
+  await page.route(/\/api\//, (route) => {
     const url = new URL(route.request().url());
-    const p = url.pathname.replace('/ui/api', '');
+    const p = url.pathname.replace(/^(\/ui)?\/api/, '');
     if (p === '/events')
       return route.fulfill({
         contentType: 'text/event-stream',

@@ -48,8 +48,9 @@ flowchart LR
   5. Modell-Proxy (`/proxy`, Modul `proxy/`, Token `ADMIN_TOKEN`): HA-kompatible API für das
      3D-Modell. Lesen aus dem `StateStore`; Schaltbefehle bekommen ihre Stufe aus `policy.py`,
      nur Stufe 1 wird über den Executor-Dispatcher ausgeführt, Stufe 2 abgelehnt
-     (`approval_required`). Kill-Switch und `DRY_RUN` gelten, jeder Befehl wird mit
-     `actor="proxy"` auditiert. Ein/Aus über `POST /proxy/control/enabled`. Details: `docs/mqtt.md`.
+     (`approval_required`). Kill-Switch, `DRY_RUN` und Cooldowns je Dienst
+     (`tier1.cooldowns`) gelten, jeder Befehl wird mit `actor="proxy"` auditiert.
+     `subscribe_entities` liefert nur die abonnierten Entities (kompaktes HA-Format). Ein/Aus über `POST /proxy/control/enabled`. Details: `docs/mqtt.md`.
   Rein lesend kommen `GET .../conditions`, `GET /streams`, `GET /proxy` (aktuelle Bedingungsauswertung) und `GET /config`
   (HA-Basis-URL für Deep Links) hinzu. Alle anderen `/ui/*`-Routen bleiben `GET`/`HEAD`, per Test erzwungen (`test_all_ui_routes_are_get_or_head_only_except_decision_and_trigger`).
 

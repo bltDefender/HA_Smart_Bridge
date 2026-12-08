@@ -125,7 +125,7 @@ im Browser und nimmt den Token sofort aus der Adresszeile.
 |---|---|
 | `GET /proxy/api/states`, `/states/{entity_id}` | Zustände im HA-Format |
 | `POST /proxy/api/services/{domain}/{service}` | Dienstaufruf (Body wie HA-REST) |
-| `WS /proxy/api/websocket` | HA-WS-Protokoll: `auth`, `ping`, `get_states`, `get_config`, `subscribe_events` (`state_changed`, `haus3d_command`), `unsubscribe_events`, `call_service`, `fire_event` (nur `haus3d_targets`), `mqtt/subscribe`, `frontend/get_user_data`, `frontend/set_user_data` |
+| `WS /proxy/api/websocket` | HA-WS-Protokoll: `auth`, `ping`, `get_states`, `get_config`, `subscribe_events` (`state_changed`, `haus3d_command`), `subscribe_entities` (mit `entity_ids`), `unsubscribe_events`, `call_service`, `fire_event` (nur `haus3d_targets`), `mqtt/subscribe`, `frontend/get_user_data`, `frontend/set_user_data` |
 | `GET /proxy/control/status`, `POST /proxy/control/enabled` | Status / Schalter (Token) |
 
 **Schreibregeln:**
@@ -137,13 +137,48 @@ im Browser und nimmt den Token sofort aus der Adresszeile.
   `config/policy.yaml` unter `tier1.services` ergänzen. Direkte MQTT-Befehle (Tasmota
   `cmnd/…`) unter `tier1.mqtt_topics` freigeben; MQTT-Filter wie
   `cmnd/Rollladen/+/TuyaSend2` oder Glob wie `cmnd/Rollladen/*` sind beide erlaubt.
-- Kill-Switch (`/api/pause`) und `DRY_RUN` gelten. Höchstens 120 Befehle pro Minute.
+- Kill-Switch (`/api/pause`) und `DRY_RUN` gelten. Höchstens 120 Befehle pro Minute, dazu
+  Cooldowns je Dienst aus `tier1.cooldowns` (Standard: `kia_uvo.force_update` höchstens alle
+  15 min, siehe `docs/policy.md`).
 - Audit: jeder Befehl mit `actor="proxy"` (`proxy_call_service`, `proxy_user_data`,
   `proxy_enabled`/`proxy_disabled`).
 - Modell-Einstellungen (`frontend/set_user_data`, z. B. Schlüssel `haus3d`) liegen in
   `data/proxy_user_data.json`.
 - `haus3d_command` erreicht das Modell aus HA (falls WebSocket aktiv), aus Regeln
   (`TargetCache`) oder per MQTT auf `HAUS3D_COMMAND_TOPIC` (JSON wie das HA-Event).
+
+**`subscribe_entities`:** Wie in HA (`home-assistant-js-websocket` nutzt es für
+`subscribeEntities`). Mit `entity_ids` bekommt der Client nur diese Entities: zuerst
+`{"a": {…}}` mit dem Bestand, danach Änderungen als `{"c": {id: {"+": {…}, "-": {"a": […]}}}}`
+und neu auftauchende Entities wieder als `a`. Ohne `entity_ids` alle Entities. Für Clients auf
+Tablets empfohlen: `subscribe_events state_changed` schickt jede Änderung im Haus (z. B.
+evcc-Zähler im Sekundentakt) und weckt das Gerät entsprechend oft. Beendet wird das Abo wie in
+HA mit `unsubscribe_events`.
+
+### Fahrzeug (Hyundai/Kia, Integration `kia_uvo`)
+
+Eine Fahrzeugseite im 3D-Modell nutzt denselben Proxy. Damit Lesen und Steuern funktionieren:
+
+1. **Statestream:** das Fahrzeuggerät im Tab **Filter** aufnehmen und den erzeugten
+   `mqtt_statestream`-Block in HA übernehmen.
+2. **Policy** (`config/policy.yaml`, nur von Hand pflegen):
+   ```yaml
+   tier1:
+     services: [..., "kia_uvo.start_climate", "kia_uvo.stop_climate",
+                "kia_uvo.start_charge", "kia_uvo.stop_charge", "kia_uvo.set_charge_limits",
+                "kia_uvo.force_update"]          # force_update nur mit Cooldown
+   tier2:
+     entities: [..., "lock.ioniq_5*"]            # Fahrzeugschloss nie über den Proxy
+   ```
+   Wichtig: Steht `lock.*` in `tier1.services` (Hausschlösser), fällt sonst auch die
+   Lock-Entity des Fahrzeugs darunter. `kia_uvo.lock`/`unlock` nicht freigeben.
+3. **Blueprint** (`EXECUTOR=mqtt`): `kia_uvo` in `allowed_domains` ergänzen. Sonst meldet die
+   Bridge „ok“ (Broker hat angenommen), HA verwirft den Aufruf aber nur mit Log-Warnung.
+4. **Aufruf:** `device_id` des Fahrzeugs in `service_data` mitgeben, z. B.
+   `{"device_id": "…", "duration": 10, "temperature": 21}`.
+
+Rückmeldung gibt es weder über MQTT noch von der Fahrzeug-API sofort: Ob die Klimatisierung
+läuft, zeigt erst der nächste Fahrzeugstatus im Statestream.
 
 **CORS:** Läuft das Modell in einem eigenen Container (anderer Origin), dessen Origin in
 `PROXY_ALLOWED_ORIGINS` eintragen (z. B. `http://haus3d.lan:8090`).

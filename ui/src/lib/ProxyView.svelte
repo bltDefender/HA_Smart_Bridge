@@ -71,6 +71,7 @@
     <span>{data.clients?.length ?? 0} Client(s)</span>
     <span>Befehle {data.counters?.commands ?? 0}</span>
     <span>blockiert (Stufe 2) {data.counters?.blocked ?? 0}</span>
+    <span>Cooldown {data.counters?.throttled ?? 0}</span>
     <span>Fehler {data.counters?.failed ?? 0}</span>
     <span class="sub">Limit {data.rate_limit_per_min}/min</span>
   </div>

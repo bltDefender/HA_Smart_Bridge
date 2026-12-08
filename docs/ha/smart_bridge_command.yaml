@@ -59,6 +59,7 @@ blueprint:
             - select
             - lock
             - valve
+            - kia_uvo
 
 mode: parallel
 max: 50

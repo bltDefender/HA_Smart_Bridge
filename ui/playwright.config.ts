@@ -4,7 +4,9 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: 'e2e',
   webServer: {
-    command: 'npm run build && npx vite preview --port 4173 --strictPort',
+    // --host: fest auf IPv4, sonst bindet vite auf Runnern mit ::1 nur IPv6 und der Check auf
+    // 127.0.0.1 läuft in den Timeout.
+    command: 'npm run build && npx vite preview --host 127.0.0.1 --port 4173 --strictPort',
     url: 'http://127.0.0.1:4173',
     reuseExistingServer: !process.env.CI
   },
