@@ -138,3 +138,97 @@ export interface ConditionCheck {
   has_conditions: boolean;
   instances: { instance_id: string; trace: TraceNode }[];
 }
+
+export interface StreamEntity {
+  entity_id: string;
+  domain: string;
+  messages: number;
+  state_messages: number;
+  state_per_min: number;
+  messages_per_min: number;
+  last_state: string | null;
+  last_seen: string;
+  age_s: number;
+}
+
+export interface Streams {
+  source: 'ws' | 'mqtt' | null;
+  base_topic?: string | null;
+  synced?: boolean | null;
+  mqtt_connected?: boolean;
+  entities: StreamEntity[];
+  total_messages?: number;
+  ignored_messages?: number;
+  messages_per_min?: number;
+}
+
+export interface ProxyClientInfo {
+  id: string;
+  remote: string;
+  user_agent: string;
+  connected_at: string;
+  subscriptions: string[];
+  messages_in: number;
+  messages_out: number;
+  dropped: number;
+}
+
+export interface ProxyLogEntry {
+  ts: string;
+  client: string;
+  kind: string;
+  subject: string;
+  tier: number;
+  result: string;
+  backend?: string;
+  error?: string;
+  target?: Record<string, unknown>;
+  data?: Record<string, unknown>;
+}
+
+export interface ProxyStatus {
+  available: boolean;
+  enabled: boolean;
+  dry_run?: boolean;
+  paused?: boolean;
+  clients?: ProxyClientInfo[];
+  counters?: { commands: number; blocked: number; failed: number };
+  log?: ProxyLogEntry[];
+  rate_limit_per_min?: number;
+}
+
+export interface FilterEntity {
+  entity_id: string;
+  name: string;
+  domain: string;
+  device_class: string | null;
+  kind: string;
+  state: string | null;
+  stale: boolean | null;
+  messages_per_min: number;
+  included_direct: boolean;
+  required: string | null;
+  streamed: boolean;
+}
+
+export interface FilterDevice {
+  device_id: string | null;
+  name: string;
+  manufacturer: string | null;
+  model: string | null;
+  area: string | null;
+  included: boolean;
+  kinds: string[];
+  entity_count: number;
+  streamed_count: number;
+  messages_per_min: number;
+  entities: FilterEntity[];
+}
+
+export interface FilterOverview {
+  devices: FilterDevice[];
+  included_entities: number;
+  total_entities: number;
+  required_count: number;
+  yaml: string;
+}

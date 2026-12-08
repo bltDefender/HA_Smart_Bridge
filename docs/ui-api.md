@@ -21,6 +21,8 @@ Alle Routen liegen unter `/ui/api`. Bis auf vier bewusste Ausnahmen (`POST .../d
 | `POST /rules/{id}/delete` | Löschen per Soft-Delete (`RuleManager.delete`), Versionshistorie bleibt, per Rollback wiederherstellbar; auditiert `actor="ui"` |
 | `GET /rules/{id}/conditions` | Read-only: aktuelle Bedingungsauswertung (`Engine.explain`) je geladener Instanz als Trace-Baum `{kind, result, detail, children}`; `result` true/false/null (unbekannt) |
 | `GET /config` | `{"ha_url"}`: HTTP(S)-Basis-URL von Home Assistant, abgeleitet aus `HA_URL` (für Deep Links), sonst `null` |
+| `GET /streams` | Statestream-Statistik: `source` (`ws`/`mqtt`), `base_topic`, `synced`, `mqtt_connected`, `messages_per_min`, `total_messages`, `ignored_messages`, `entities[]` mit `state_per_min`, `messages_per_min`, `last_state`, `age_s` (Fenster 5 min) |
+| `GET /proxy` | Status des Modell-Proxys: `available`, `enabled`, `dry_run`, `paused`, `clients[]`, `counters`, `log[]` (letzte 200 Befehle). Ein/Aus liegt **nicht** unter `/ui`, sondern unter `POST /proxy/control/enabled` (ADMIN_TOKEN), siehe `docs/mqtt.md` |
 | `/entities`, `/entities/{id}/rules` | Geräte-Ansicht (Rollen: trigger, condition, action, alert) |
 | `/overview` | Gruppen nach Area/Tag/Ziel, Heatmap, Shadow-/Fehler-Regeln |
 | `/events` | SSE: `hello`, `state`, `run`, `alerts` (nur Änderungen) |

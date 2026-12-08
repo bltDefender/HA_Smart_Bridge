@@ -10,20 +10,6 @@ rules:
     - {state: {entity_id: lock.nuki_ng, is: locked}}
   for: 00:01:00
 
-- id: fenster_offen_regen
-  title: Fenster offen bei Regen
-  per_entity: [binary_sensor.fenster_kueche, binary_sensor.fenster_bad]
-  alert: {target: '{{ entity_id }}', severity: warning}
-  condition:
-    and:
-    - {state: {entity_id: '{{ entity_id }}', is: on}}
-    - {numeric_state: {entity_id: sensor.regen_rate, above: 0.1}}
-
-- id: batterie_leer
-  title: Hausbatterie < 10 %
-  alert: {target: battery, severity: info}
-  condition: {numeric_state: {entity_id: sensor.mtec_battery_soc, below: 10}}
-
 - id: aussenlicht_sonnenuntergang
   intent: Schalte das Außenlicht 15 Minuten vor Sonnenuntergang ein
   triggers:
@@ -68,18 +54,20 @@ rules:
   created_by: claude
   condition:
     and:
-    - template: {value_template: "{{ not state_attr('sun.sun', 'rising') }}"}
+    # Nachmittag/Abend (Sonne sinkt): nächster Sonnenhöchststand liegt nach der nächsten
+    # Mitternacht. Sonnen-Sensoren statt sun.sun-Attribute (Statestream ohne Attribute).
+    - template: {value_template: "{{ states('sensor.sun_next_noon') > states('sensor.sun_next_midnight') }}"}
     - or:
       - and:
-        - template: {value_template: "{{ state_attr('sun.sun', 'elevation') | float(90) < 8 }}"}
+        - numeric_state: {entity_id: sensor.sun_solar_elevation, below: 8}
         - numeric_state: {entity_id: sensor.pv_power, below: 50}
-      - template: {value_template: "{{ state_attr('sun.sun', 'elevation') | float(90) < -4 }}"}
+      - numeric_state: {entity_id: sensor.sun_solar_elevation, below: -4}
   for: 00:05:00
   on_activate:
   - {type: mqtt_publish, topic: cmnd/Rollladen/4/TuyaSend2, payload: '2,15', retain: false}
   - {type: mqtt_publish, topic: cmnd/Rollladen/5/TuyaSend2, payload: '2,15', retain: false}
   - {type: mqtt_publish, topic: cmnd/Rollladen/6/TuyaSend2, payload: '2,15', retain: false}
-  version: 4
+  version: 5
   enabled: true
 - id: rolllaeden_15_test
   title: 'TEST: Rollläden 4/5/6 sofort auf 15 %'

@@ -9,7 +9,7 @@ services:
       - ./config:/app/config
       - ./config/policy.yaml:/app/config/policy.yaml:ro
       - ./data/bridge:/app/data
-    secrets: [ha_token, mcp_server_token, admin_token]
+    secrets: [ha_token, mcp_server_token, admin_token, mqtt_password]
     depends_on: [qdrant]
     user: "1000:1001"
 
@@ -42,3 +42,5 @@ secrets:
     file: ./secrets/mcp_server_token.txt
   admin_token:
     file: ./secrets/admin_token.txt
+  mqtt_password:
+    file: ./secrets/mqtt_password.txt

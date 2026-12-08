@@ -15,7 +15,9 @@ smart-bridge: eigenständige Bridge neben Home Assistant (Receive, Carry, Proces
 - `/ui` ist überwiegend read-only, neue Endpunkte müssen den Route-Test bestehen. Bewusste Ausnahmen:
   `/admin/api` (eigener `ADMIN_TOKEN`, Modul `admin/`) schreibt Name/Raum als Metadaten in die
   HA-Registry; `POST /ui/api/rules/{id}/decision`, `.../trigger`, `.../enabled` und `.../delete` (siehe unten) erlauben Freigabe
-  und manuellen Testlauf direkt aus der UI, beide auditiert mit `actor="ui"`.
+  und manuellen Testlauf direkt aus der UI, beide auditiert mit `actor="ui"`. Der Modell-Proxy
+  (`/proxy`, Modul `proxy/`, `ADMIN_TOKEN`) führt für das 3D-Modell nur Stufe-1-Befehle aus,
+  auditiert mit `actor="proxy"`; Stufe 2 wird dort abgelehnt.
 - Zeitlogik nur mit tz-aware Datetimes. Jede Scheduler-Änderung braucht DST- und Missed-Fire-Tests.
 - Jede neue Regel-Funktion braucht Backtest- und Rollback-Tests.
 - Neue MCP-Tools brauchen: Schema, Test, Audit-Eintrag und Eintrag in `docs/mcp.md`.

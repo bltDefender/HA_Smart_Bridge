@@ -1,6 +1,9 @@
 <script lang="ts">
   import Devices from './lib/Devices.svelte';
   import AdminView from './lib/AdminView.svelte';
+  import ProxyView from './lib/ProxyView.svelte';
+  import StreamsView from './lib/StreamsView.svelte';
+  import FilterView from './lib/FilterView.svelte';
   import OverviewView from './lib/OverviewView.svelte';
   import RuleDetail from './lib/RuleDetail.svelte';
   import RuleList from './lib/RuleList.svelte';
@@ -29,6 +32,9 @@
     <a href="#/" class:on={view === 'rules-list'}>Regeln</a>
     <a href="#/devices" class:on={view === 'devices'}>Geräte</a>
     <a href="#/overview" class:on={view === 'overview'}>Übersicht</a>
+    <a href="#/streams" class:on={view === 'streams'}>Streams</a>
+    <a href="#/filter" class:on={view === 'filter'}>Filter</a>
+    <a href="#/proxy" class:on={view === 'proxy'}>Proxy</a>
     <a href="#/admin" class:on={view === 'admin'}>Administration</a>
     <div class="l-fill"></div>
   </nav>
@@ -39,6 +45,12 @@
     <Devices id={parts[1] ? parts.slice(1).join('/') : ''} />
   {:else if view === 'overview'}
     <OverviewView />
+  {:else if view === 'streams'}
+    <StreamsView />
+  {:else if view === 'filter'}
+    <FilterView />
+  {:else if view === 'proxy'}
+    <ProxyView />
   {:else if view === 'admin'}
     <AdminView />
   {:else}

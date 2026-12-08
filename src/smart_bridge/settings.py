@@ -67,6 +67,12 @@ class Settings:
     approval_ttl_hours: int = 24
     rule_scan_seconds: float = 2.0
     admin_token: str | None = None
+    state_source: str = "ws"  # ws | mqtt (HA mqtt_statestream)
+    statestream_base_topic: str = "homeassistant"
+    statestream_attributes: bool = True  # HA publish_attributes; false → Metadaten per WS
+    mqtt_command_topic: str = "smart_bridge/ha/call_service"
+    haus3d_command_topic: str = "smart_bridge/haus3d/command"
+    proxy_allowed_origins: tuple[str, ...] = ()
 
     @property
     def zone(self) -> ZoneInfo:
@@ -76,8 +82,11 @@ class Settings:
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
         e = os.environ if env is None else env
         executor = e.get("EXECUTOR", "mcp")
-        if executor not in {"mcp", "ws", "auto"}:
-            raise ValueError(f"EXECUTOR must be mcp|ws|auto, got {executor!r}")
+        if executor not in {"mcp", "ws", "auto", "mqtt"}:
+            raise ValueError(f"EXECUTOR must be mcp|ws|auto|mqtt, got {executor!r}")
+        state_source = e.get("STATE_SOURCE", "ws") or "ws"
+        if state_source not in {"ws", "mqtt"}:
+            raise ValueError(f"STATE_SOURCE must be ws|mqtt, got {state_source!r}")
         tz = e.get("TZ", "Europe/Berlin")
         ZoneInfo(tz)  # früh scheitern bei ungültiger Zeitzone
         return cls(
@@ -113,4 +122,10 @@ class Settings:
             approval_ttl_hours=int(e.get("APPROVAL_TTL_HOURS", "24")),
             rule_scan_seconds=float(e.get("RULE_SCAN_SECONDS", "2")),
             admin_token=_secret(e, "ADMIN_TOKEN"),
+            state_source=state_source,
+            statestream_base_topic=(e.get("STATESTREAM_BASE_TOPIC") or "homeassistant").strip("/"),
+            statestream_attributes=_bool(e.get("STATESTREAM_ATTRIBUTES"), True),
+            mqtt_command_topic=e.get("MQTT_COMMAND_TOPIC") or "smart_bridge/ha/call_service",
+            haus3d_command_topic=e.get("HAUS3D_COMMAND_TOPIC") or "smart_bridge/haus3d/command",
+            proxy_allowed_origins=tuple((e.get("PROXY_ALLOWED_ORIGINS") or "").split()),
         )

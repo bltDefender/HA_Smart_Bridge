@@ -59,6 +59,10 @@ class UiReader:
     # Rein lesend: aktuelle Bedingungsauswertung (Engine.explain) als Trace-Baum je Instanz.
     explain: Callable[[str], list[dict[str, Any]]] | None = None
     ha_url: str | None = None  # Basis-URL von Home Assistant (http/https) für Deep Links
+    # Rein lesend: Statestream-Statistik (Tab „Streams“) und Proxy-Status (Tab „Proxy“).
+    # Das Ein-/Ausschalten des Proxys liegt bewusst unter /proxy/control (ADMIN_TOKEN).
+    streams: Callable[[], dict[str, Any]] | None = None
+    proxy_status: Callable[[], dict[str, Any]] | None = None
 
 
 class DecisionRequest(BaseModel):
@@ -371,6 +375,18 @@ def build_ui_router(reader: UiReader, token: str | None = None) -> APIRouter:
     @router.get("/config")
     async def config() -> dict[str, Any]:
         return {"ha_url": reader.ha_url}
+
+    @router.get("/streams")
+    async def streams() -> dict[str, Any]:
+        if reader.streams is None:
+            return {"source": None, "entities": []}
+        return reader.streams()
+
+    @router.get("/proxy")
+    async def proxy() -> dict[str, Any]:
+        if reader.proxy_status is None:
+            return {"available": False, "enabled": False}
+        return reader.proxy_status()
 
     @router.get("/entities")
     async def entities() -> dict[str, Any]:

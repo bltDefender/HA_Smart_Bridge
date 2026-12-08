@@ -21,3 +21,8 @@ def test_secret_from_file(tmp_path: Path) -> None:
 def test_invalid_env(env: dict[str, str]) -> None:
     with pytest.raises(Exception):  # noqa: B017
         Settings.from_env(env)
+
+
+def test_statestream_attributes_flag() -> None:
+    assert Settings.from_env({}).statestream_attributes is True
+    assert Settings.from_env({"STATESTREAM_ATTRIBUTES": "false"}).statestream_attributes is False

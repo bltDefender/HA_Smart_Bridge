@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -15,10 +16,12 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 
 from .adapters.ha_ws import HaWebSocket
 from .adapters.mqtt import MqttAdapter, aiomqtt_factory
+from .adapters.statestream import StatestreamSource, static_attributes
 from .admin import AdminService, build_admin_router
 from .alerts import AlertPublisher, AlertStore, TargetCache
 from .approvals import ApprovalError, ApprovalStore, Decision, load_secret
@@ -43,6 +46,7 @@ from .executor import (
     ActionExecutor,
     Dispatcher,
     McpBackend,
+    MqttCommandBackend,
     RunStore,
     WsBackend,
     check_tools,
@@ -51,6 +55,7 @@ from .history import StateHistory
 from .mcp_server import ReadService, WriteService, build_mcp, guarded_route
 from .metrics import BridgeMetrics
 from .policy import Policy
+from .proxy import ProxyService, build_proxy_router
 from .rules import Rule, duplicate_ids, load_dir
 from .rules.models import Action
 from .scheduler import AstralSun, FireTimeStore, Scheduler, workday_provider
@@ -58,10 +63,12 @@ from .scheduler.sun import sun_drift
 from .settings import Settings
 from .simulate import Env, backtest_rule
 from .state import StateStore
+from .streamfilter import StreamFilterService, build_streamfilter_router, entity_ids_in
 from .ui import UiReader, build_ui_router, rule_to_yaml
 from .ui.static import mount_ui, resolve_dist
 
 log = logging.getLogger(__name__)
+STATIC_REFRESH_SECONDS = 900.0  # Metadaten-Abgleich ohne Statestream-Attribute
 
 Check = Callable[[], Awaitable[str]]  # "ok" | "degraded" | "down"
 
@@ -259,11 +266,38 @@ def app_factory() -> FastAPI:
         on_window=engine.reevaluate,
     )
 
-    targets = TargetCache()
-
     catalog: Catalog | None = None
+    proxy: ProxyService | None = None
+
+    if settings.state_source == "mqtt" and not settings.mqtt_host:
+        raise RuntimeError("STATE_SOURCE=mqtt requires MQTT_HOST")
+    statestream = (
+        StatestreamSource(
+            settings.statestream_base_topic, store, attributes=settings.statestream_attributes
+        )
+        if settings.state_source == "mqtt"
+        else None
+    )
 
     async def sink(event: BridgeEvent) -> None:
+        if event.source == "mqtt":
+            topic = str(event.data.get("topic", ""))
+            payload = str(event.data.get("payload", ""))
+            if proxy is not None:
+                proxy.on_mqtt(topic, payload, bool(event.data.get("retain")))
+                if topic == settings.haus3d_command_topic:
+                    try:
+                        command = json.loads(payload)
+                    except ValueError:
+                        command = {"action": payload}
+                    if isinstance(command, dict):
+                        proxy.broadcast_event("haus3d_command", command)
+                    return
+            if statestream is not None and statestream.handles(topic):
+                await statestream.on_message(topic, payload, bool(event.data.get("retain")))
+                return
+        elif event.type == "haus3d_command" and proxy is not None:
+            proxy.broadcast_event("haus3d_command", event.data)
         if catalog is not None and event.type in REGISTRY_EVENTS:
             catalog.request_sync()
         if targets.on_event(event):
@@ -275,8 +309,17 @@ def app_factory() -> FastAPI:
             return
         await engine.on_event(event)
 
+    # Mit STATE_SOURCE=mqtt liefert der WebSocket keine Zustände mehr, nur noch Registry-
+    # und Sonder-Events (Katalog, Admin, haus3d_*) und dient als Rückfall für Dienstaufrufe.
     ha = (
-        HaWebSocket(settings.ha_url, settings.ha_token, store, sink, metrics=bridge_metrics)
+        HaWebSocket(
+            settings.ha_url,
+            settings.ha_token,
+            store,
+            sink,
+            metrics=bridge_metrics,
+            sync_states=statestream is None,
+        )
         if settings.ha_url and settings.ha_token
         else None
     )
@@ -290,15 +333,34 @@ def app_factory() -> FastAPI:
 
         publisher = AlertPublisher(alerts, mqtt_publish, settings.zone)
         alerts.subscribe(publisher.publish_state)
+        alert_publisher = publisher
+
+        async def mqtt_connected() -> None:
+            if statestream is not None:
+                await statestream.on_connect()
+            await alert_publisher.on_connect()
+
+        fixed = [statestream.topic_filter] if statestream is not None else []
+        if settings.admin_token:
+            fixed.append(settings.haus3d_command_topic)
         mqtt = MqttAdapter(
             aiomqtt_factory(settings),
             sink,
             engine.index.mqtt_filters(),
-            on_connect=publisher.on_connect,
+            on_connect=mqtt_connected,
+            on_disconnect=statestream.on_disconnect if statestream is not None else None,
             metrics=bridge_metrics,
+            fixed_topics=fixed,
         )
-    if ha:
-        targets = TargetCache(ha.fire_event)
+
+    async def fire_model_event(event_type: str, data: dict[str, Any]) -> None:
+        """Ereignis ans 3D-Modell: über HA (falls WS aktiv) und direkt an Proxy-Clients."""
+        if proxy is not None:
+            proxy.broadcast_event(event_type, data)
+        if ha is not None:
+            await ha.fire_event(event_type, data)
+
+    targets = TargetCache(fire_model_event if (ha or settings.admin_token) else None)
 
     if settings.qdrant_url:
         from qdrant_client import AsyncQdrantClient
@@ -395,12 +457,14 @@ def app_factory() -> FastAPI:
             catalog.request_sync()
 
     async def notify_pending(rule: Rule) -> None:
-        if not (ha and settings.approval_notify_service and settings.bridge_public_url):
+        if not (settings.approval_notify_service and settings.bridge_public_url):
+            return
+        if not (ha or mqtt):
             return
         tokens = approvals.issue(rule)
         domain, _, service = settings.approval_notify_service.partition(".")
         base = f"{settings.bridge_public_url}/api/approvals"
-        await ha.call_service(
+        await dispatcher.call_service(
             domain,
             service,
             {
@@ -422,6 +486,7 @@ def app_factory() -> FastAPI:
                     ]
                 },
             },
+            None,
         )
 
     manager = RuleManager(
@@ -470,7 +535,15 @@ def app_factory() -> FastAPI:
         if settings.ha_mcp_url
         else None
     )
+    dispatcher = Dispatcher(
+        settings.executor,
+        mcp_backend,
+        WsBackend(ha) if ha else None,
+        MqttCommandBackend(mqtt.publish, settings.mqtt_command_topic) if mqtt else None,
+    )
     run_store = RunStore(settings.data_dir / "bridge.db")
+    if settings.executor == "mqtt" and mqtt is None:
+        raise RuntimeError("EXECUTOR=mqtt requires MQTT_HOST")
 
     async def http_request(method: str, url: str, headers: dict[str, str], body: Any) -> int:
         async with httpx.AsyncClient(timeout=30) as client:
@@ -478,7 +551,7 @@ def app_factory() -> FastAPI:
             return (await client.request(method, url, headers=headers, **kwargs)).status_code
 
     executor = ActionExecutor(
-        Dispatcher(settings.executor, mcp_backend, WsBackend(ha) if ha else None),
+        dispatcher,
         run_store,
         lambda: engine.rules,
         engine.eval_condition,
@@ -492,6 +565,24 @@ def app_factory() -> FastAPI:
         executor.notify_state_changed()
 
     store.subscribe(on_state)
+
+    # Modell-Proxy (3D-Modell, beide Richtungen): nur mit ADMIN_TOKEN; Stufe aus policy.py,
+    # Ausführung über denselben Dispatcher wie Regelaktionen, Kill-Switch/DRY_RUN gelten.
+    if settings.admin_token:
+        proxy = ProxyService(
+            store,
+            policy.action_tier,
+            dispatcher.call_service,
+            audit,
+            settings.data_dir,
+            mqtt_publish=mqtt.publish if mqtt else None,
+            mqtt_subscribe=mqtt.add_dynamic if mqtt else None,
+            mqtt_unsubscribe=mqtt.remove_dynamic if mqtt else None,
+            forward_event=sink,
+            paused=lambda: executor.paused,
+            dry_run=settings.dry_run,
+        )
+        store.subscribe(proxy.on_state_change)
 
     async def discover_tools() -> None:
         if mcp_backend is None:
@@ -507,10 +598,32 @@ def app_factory() -> FastAPI:
             log.error("rule %s: %s", rule_id, problem)
             load_errors[rule_id] = problem
 
+    async def refresh_static_attributes(interval: float = STATIC_REFRESH_SECONDS) -> None:
+        """`STATESTREAM_ATTRIBUTES=false`: Namen, Einheiten, device_class … per WS nachladen.
+
+        Nur Metadaten (`STATIC_KEYS`), keine Zustände; Zustände kommen weiter nur per MQTT.
+        """
+        assert statestream is not None and ha is not None
+        while True:
+            await ha.synced.wait()
+            await statestream.synced.wait()
+            try:
+                meta = static_attributes(await ha.command({"type": "get_states"}))
+                changed = await statestream.set_static(meta)
+                log.info("statestream metadata: %d entities, %d updated", len(meta), changed)
+                await asyncio.sleep(interval)
+            except Exception as exc:  # HA kurz weg: später erneut
+                log.warning("statestream metadata refresh failed: %s", exc)
+                await asyncio.sleep(30)
+
     def _check_sun_drift() -> None:
         """Warnung, wenn `sun.sun` in HA und die lokale astral-Berechnung auseinanderliegen."""
+        # Ohne Statestream-Attribute liefert die Sonnen-Integration `sensor.sun_next_setting`.
+        sensor = store.get("sensor.sun_next_setting")
         state = store.get("sun.sun")
         raw = state.attributes.get("next_setting") if state else None
+        if not isinstance(raw, str) and sensor is not None:
+            raw = sensor.state
         if not isinstance(raw, str):
             return
         drift = sun_drift(raw, sun, settings.zone, timedelta(minutes=5))
@@ -520,7 +633,9 @@ def app_factory() -> FastAPI:
     async def start_engine() -> None:
         nonlocal engine_ready
         await manager.startup()
-        if ha:
+        if statestream is not None:
+            await statestream.synced.wait()  # erst nach dem Statestream-Vollsync
+        elif ha:
             await ha.synced.wait()  # erst nach der Vollsynchronisation
         await discover_tools()
         await engine.start()
@@ -538,7 +653,9 @@ def app_factory() -> FastAPI:
 
     checks: dict[str, Check] = {}
     checks["engine"] = _flag_check(lambda: engine_ready)
-    if ha:
+    if statestream is not None:
+        checks["ha"] = _flag_check(lambda: statestream.synced.is_set())
+    elif ha:
         checks["ha"] = _flag_check(lambda: ha.synced.is_set())
     if mqtt:
         checks["mqtt"] = _flag_check(lambda: mqtt.connected)
@@ -551,7 +668,8 @@ def app_factory() -> FastAPI:
     def update_metrics() -> None:
         states = store.all()
         bridge_metrics.set("ha_connected", float(bool(ha and ha.connected)))
-        bridge_metrics.set("ha_synced", float(bool(ha and ha.synced.is_set())))
+        synced = statestream.synced.is_set() if statestream else bool(ha and ha.synced.is_set())
+        bridge_metrics.set("ha_synced", float(synced))
         bridge_metrics.set("mqtt_connected", float(bool(mqtt and mqtt.connected)))
         bridge_metrics.set("ha_mcp_available", float(bool(mcp_backend and mcp_backend.available)))
         bridge_metrics.set("entities", len(states))
@@ -566,6 +684,8 @@ def app_factory() -> FastAPI:
         tasks.append(asyncio.create_task(start_engine()))
         if catalog is not None:
             tasks.append(asyncio.create_task(catalog.run()))
+        if statestream is not None and not statestream.attributes and ha is not None:
+            tasks.append(asyncio.create_task(refresh_static_attributes()))
 
         def observe_lifecycle_task(task: asyncio.Task[Any]) -> None:
             if task.cancelled():
@@ -602,6 +722,8 @@ def app_factory() -> FastAPI:
             scheduler.stop()
             fire_store.close()
             alerts.close()
+            if statestream is not None:
+                await statestream.close()
             store.close()
 
     app = create_app(settings, checks, bridge_metrics, update_metrics)
@@ -753,6 +875,18 @@ def app_factory() -> FastAPI:
         delete_rule=ui_delete,
         explain=ui_explain,
         ha_url=ha_http_url(settings.ha_url),
+        streams=lambda: {
+            "source": settings.state_source,
+            "base_topic": settings.statestream_base_topic if statestream else None,
+            "synced": statestream.synced.is_set() if statestream else None,
+            "mqtt_connected": bool(mqtt and mqtt.connected),
+            **(statestream.stats.snapshot() if statestream else {"entities": []}),
+        },
+        proxy_status=lambda: (
+            {"available": True, **proxy.status()}
+            if proxy is not None
+            else {"available": False, "enabled": False}
+        ),
     )
     app.include_router(build_ui_router(ui_reader, settings.ui_token))
     mount_ui(app, resolve_dist(settings.ui_dist_dir), settings.ui_frame_ancestors)
@@ -761,6 +895,61 @@ def app_factory() -> FastAPI:
     # Bewusst getrennt von /ui (read-only); aktiv nur bei HA-Verbindung und gesetztem ADMIN_TOKEN.
     if admin_service is not None:
         app.include_router(build_admin_router(admin_service, settings.admin_token))
+    # Statestream-Filter (Tab „Filter“): Include-Liste → HA-YAML; braucht Registry (WS) + Token.
+    if ha is not None and settings.admin_token:
+        from .catalog.documents import rule_entities
+
+        def required_entities() -> dict[str, str]:
+            need: dict[str, str] = {}
+            if proxy is not None:
+                for eid in entity_ids_in(proxy.get_user_data("haus3d")):
+                    need[eid] = "3D-Modell"
+            for rid, rule in engine.rules.items():
+                for eid in rule_entities(rule):
+                    if "{{" not in eid:
+                        need[eid] = f"Regel {rule.parent_id or rid}"
+            return need
+
+        def stream_rates() -> dict[str, float]:
+            if statestream is None:
+                return {}
+            return {
+                r["entity_id"]: r["messages_per_min"]
+                for r in statestream.stats.snapshot()["entities"]
+            }
+
+        ha_ws = ha
+        streamfilter = StreamFilterService(
+            settings.config_dir / "statestream_filter.yaml",
+            lambda: fetch_registry(ha_ws.command),
+            store,
+            stream_rates,
+            required_entities,
+            audit,
+            settings.statestream_base_topic,
+            attributes=settings.statestream_attributes,
+        )
+        app.include_router(build_streamfilter_router(streamfilter, settings.admin_token))
+    if proxy is not None and settings.admin_token:
+        app.include_router(
+            build_proxy_router(
+                proxy,
+                settings.admin_token,
+                {
+                    "time_zone": settings.tz,
+                    "latitude": settings.latitude,
+                    "longitude": settings.longitude,
+                },
+            )
+        )
+    if settings.proxy_allowed_origins:
+        # Modell läuft in eigenem Container/Origin: Browser-Zugriff auf /proxy/api erlauben
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(settings.proxy_allowed_origins),
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type"],
+        )
 
     @app.get("/api/state")
     async def api_state() -> dict[str, Any]:

@@ -4,7 +4,8 @@ Die Bridge läuft neben Home Assistant (HA). Sie ist im Betrieb HA-unabhängig, 
 
 ```mermaid
 flowchart LR
-    HAWS[HA-WebSocket] --> SS[StateStore]
+    STS[MQTT-Statestream] --> SS[StateStore]
+    HAWS[HA-WebSocket: Registry/Events, optional] -.-> SS
     MQTT[MQTT] --> SS
     WH[Webhook] --> TI
     SS --> TI[Trigger-Index]
@@ -18,6 +19,9 @@ flowchart LR
     UI -.Freigabe/Testlauf.-> EX
     CAT[(Qdrant-Katalog)] -.Lesehilfe.-> MCP[MCP-Server]
     MCP --> RE
+    SS --> PX[Modell-Proxy /proxy]
+    PX -.Stufe 1.-> EX
+    EX --> CMD[MQTT-Befehls-Topic] --> HA[HA-Automation]
 ```
 
 ## Grundsätze
@@ -41,7 +45,12 @@ flowchart LR
   4. `POST /ui/api/rules/{id}/enabled` und `POST .../delete` (Deaktivieren/Aktivieren und
      Soft-Delete aus der Regelansicht, via `RuleManager.set_enabled()`/`delete()` mit
      `actor="ui"`; laufen durch die Validierungs-Pipeline, Löschen ist per Rollback umkehrbar).
-  Rein lesend kommen `GET .../conditions` (aktuelle Bedingungsauswertung) und `GET /config`
+  5. Modell-Proxy (`/proxy`, Modul `proxy/`, Token `ADMIN_TOKEN`): HA-kompatible API für das
+     3D-Modell. Lesen aus dem `StateStore`; Schaltbefehle bekommen ihre Stufe aus `policy.py`,
+     nur Stufe 1 wird über den Executor-Dispatcher ausgeführt, Stufe 2 abgelehnt
+     (`approval_required`). Kill-Switch und `DRY_RUN` gelten, jeder Befehl wird mit
+     `actor="proxy"` auditiert. Ein/Aus über `POST /proxy/control/enabled`. Details: `docs/mqtt.md`.
+  Rein lesend kommen `GET .../conditions`, `GET /streams`, `GET /proxy` (aktuelle Bedingungsauswertung) und `GET /config`
   (HA-Basis-URL für Deep Links) hinzu. Alle anderen `/ui/*`-Routen bleiben `GET`/`HEAD`, per Test erzwungen (`test_all_ui_routes_are_get_or_head_only_except_decision_and_trigger`).
 
 ## Modulstruktur (`src/smart_bridge/`)
@@ -62,6 +71,9 @@ flowchart LR
 | `catalog` | Registry-Sync, Embeddings, Qdrant, `state_history` | M8 ✔ |
 | `mcp_server`, `simulate`, `audit` | Claude-Schnittstelle (lesend M9 ✔, Schreiben M10) | M9/M10 |
 | `graph`, `ui_api` | RuleGraph, `/ui` | M11 |
+| `adapters/statestream` | HA-Zustände aus `mqtt_statestream` (`STATE_SOURCE=mqtt`), Frequenz-Statistik | M16 |
+| `streamfilter` | Include-Filter für den HA-Statestream nach Geräten/Entities, erzeugt das HA-YAML (`/admin/api/streamfilter`, ADMIN_TOKEN) | M16 |
+| `proxy` | Modell-Proxy für das 3D-Modell (`/proxy`, HA-kompatibel, Stufe 1 schreibend) | M16 |
 | `admin` | Name/Raum direkt in HA pflegen (`/admin/api` + `admin_*`-MCP-Tools, read-write, Ausnahme vom UI-Grundsatz) | M14/M15 |
 
 ## Datenmodell
