@@ -192,7 +192,7 @@ export interface ProxyStatus {
   dry_run?: boolean;
   paused?: boolean;
   clients?: ProxyClientInfo[];
-  counters?: { commands: number; blocked: number; failed: number };
+  counters?: { commands: number; blocked: number; throttled?: number; failed: number };
   log?: ProxyLogEntry[];
   rate_limit_per_min?: number;
 }

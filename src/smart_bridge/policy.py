@@ -26,6 +26,29 @@ def _globs(raw: Any, default: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(raw)
 
 
+def _cooldowns(raw: Any, default: tuple[tuple[str, float], ...]) -> tuple[tuple[str, float], ...]:
+    if raw is None:
+        return default
+    if not isinstance(raw, dict):
+        raise ValueError("policy: tier1.cooldowns must be a mapping of service glob to seconds")
+    out: dict[str, float] = {}
+    for key, value in raw.items():
+        if (
+            not isinstance(key, str)
+            or isinstance(value, bool)
+            or not isinstance(value, int | float)
+        ):
+            raise ValueError("policy: tier1.cooldowns must map service globs to seconds")
+        if value < 0:
+            raise ValueError(f"policy: tier1.cooldowns[{key!r}] must not be negative")
+        out[key] = float(value)
+    return tuple(out.items())
+
+
+# Dienste, die externe Geräte aufwecken (Fahrzeug-API: 12-V-Batterie, Tageslimit der API).
+DEFAULT_COOLDOWNS: tuple[tuple[str, float], ...] = (("kia_uvo.force_update", 900.0),)
+
+
 def _match(value: str, patterns: Iterable[str]) -> bool:
     return any(fnmatchcase(value, p) for p in patterns)
 
@@ -67,6 +90,7 @@ class Policy:
     tier1_tools: tuple[str, ...] = ()
     mqtt_allowed_topics: tuple[str, ...] = ()
     webhook_allowed_urls: tuple[str, ...] = ()
+    tier1_cooldowns: tuple[tuple[str, float], ...] = DEFAULT_COOLDOWNS
     tier2_services: tuple[str, ...] = (
         "lock.*",
         "alarm_control_panel.*",
@@ -109,10 +133,19 @@ class Policy:
             tier1_tools=_globs(t1.get("tools"), d.tier1_tools),
             mqtt_allowed_topics=_globs(t1.get("mqtt_topics"), d.mqtt_allowed_topics),
             webhook_allowed_urls=_globs(t1.get("webhook_urls"), d.webhook_allowed_urls),
+            tier1_cooldowns=_cooldowns(t1.get("cooldowns"), d.tier1_cooldowns),
             tier2_services=_globs(t2.get("services"), d.tier2_services),
             tier2_entities=_globs(t2.get("entities"), d.tier2_entities),
             raw=data,
         )
+
+    def cooldown_for(self, service: str) -> float | None:
+        """Mindestabstand in Sekunden zwischen zwei Aufrufen eines Dienstes über den Modell-Proxy.
+
+        Mehrere passende Muster: der längste Abstand gilt. `None`, wenn kein Muster passt.
+        """
+        hits = [sec for pat, sec in self.tier1_cooldowns if fnmatchcase(service, pat)]
+        return max(hits) if hits else None
 
     # --- Stufe bestimmen -------------------------------------------------------
 

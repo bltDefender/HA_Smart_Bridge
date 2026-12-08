@@ -580,6 +580,7 @@ def app_factory() -> FastAPI:
             mqtt_unsubscribe=mqtt.remove_dynamic if mqtt else None,
             forward_event=sink,
             paused=lambda: executor.paused,
+            cooldown=policy.cooldown_for,
             dry_run=settings.dry_run,
         )
         store.subscribe(proxy.on_state_change)

@@ -19,7 +19,14 @@ T0 = datetime(2026, 11, 30, 10, tzinfo=UTC)
 
 
 class Env:
-    def __init__(self, tmp_path: Path, *, enabled: bool = True, dry_run: bool = False) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        enabled: bool = True,
+        dry_run: bool = False,
+        policy: Policy | None = None,
+    ) -> None:
         self.store = StateStore()
         self.audit = AuditLog()
         self.calls: list[tuple[str, str, Any, Any]] = []
@@ -28,6 +35,7 @@ class Env:
         self.unsubs: list[str] = []
         self.forwarded: list[BridgeEvent] = []
         self.paused = False
+        self.clock = 1000.0
 
         async def call(domain: str, service: str, data: Any, target: Any) -> tuple[str, Any]:
             self.calls.append((domain, service, data, target))
@@ -45,7 +53,7 @@ class Env:
         async def forward(event: BridgeEvent) -> None:
             self.forwarded.append(event)
 
-        policy = Policy(mqtt_allowed_topics=("cmnd/*",))
+        policy = policy or Policy(mqtt_allowed_topics=("cmnd/*",))
         self.service = ProxyService(
             self.store,
             policy.action_tier,
@@ -57,7 +65,9 @@ class Env:
             mqtt_unsubscribe=unsub,
             forward_event=forward,
             paused=lambda: self.paused,
+            cooldown=policy.cooldown_for,
             dry_run=dry_run,
+            monotonic=lambda: self.clock,
         )
         if enabled:
             self.service.set_enabled(True, "test")
@@ -90,7 +100,7 @@ async def test_tier1_runs_tier2_blocked_and_audited(tmp_path: Path) -> None:
     assert ("proxy_call_service", "ok") in actions
     assert ("proxy_call_service", "rejected_tier2") in actions
     status = env.service.status()
-    assert status["counters"] == {"commands": 1, "blocked": 1, "failed": 0}
+    assert status["counters"] == {"commands": 1, "blocked": 1, "throttled": 0, "failed": 0}
     assert status["log"][0]["result"] == "blocked"
 
 
@@ -311,3 +321,157 @@ def test_policy_mqtt_topics_accept_mqtt_wildcards() -> None:
         )
         == 1
     )
+
+
+# --- Fahrzeug (kia_uvo): Cooldown, Schloss-Schutz, subscribe_entities ---------------------
+
+# Wie die Installation: Hausschlösser Stufe 1, Fahrzeugschloss per tier2.entities gesperrt.
+CAR_POLICY = Policy(
+    tier1_services=("light.*", "lock.*", "kia_uvo.start_climate", "kia_uvo.force_update"),
+    tier2_services=("alarm_control_panel.*", "climate.*", "valve.*"),
+    tier2_entities=("lock.ioniq_5*",),
+)
+
+
+async def test_force_update_has_default_cooldown(tmp_path: Path) -> None:
+    env = Env(tmp_path, policy=CAR_POLICY)
+    dev = {"device_id": "car1"}
+    await env.service.call_service("c", "kia_uvo", "force_update", dev, None)
+    env.clock += 60
+    with pytest.raises(ProxyError) as err:
+        await env.service.call_service("c", "kia_uvo", "force_update", dev, None)
+    assert err.value.code == "rate_limited" and "840 s" in err.value.message
+    assert len(env.calls) == 1
+    # Andere Dienste sind nicht betroffen
+    await env.service.call_service("c", "kia_uvo", "start_climate", dev, None)
+    await env.service.call_service("c", "kia_uvo", "start_climate", dev, None)
+    env.clock += 900
+    await env.service.call_service("c", "kia_uvo", "force_update", dev, None)
+    assert [c[1] for c in env.calls] == [
+        "force_update",
+        "start_climate",
+        "start_climate",
+        "force_update",
+    ]
+    status = env.service.status()
+    assert status["counters"]["throttled"] == 1
+    assert ("proxy_call_service", "rejected_cooldown") in [
+        (a["action"], a["result"]) for a in env.audit.recent()
+    ]
+
+
+async def test_failed_call_does_not_start_cooldown(tmp_path: Path) -> None:
+    env = Env(tmp_path, policy=CAR_POLICY)
+
+    async def boom(domain: str, service: str, data: Any, target: Any) -> tuple[str, Any]:
+        raise RuntimeError("HA weg")
+
+    env.service._call = boom
+    with pytest.raises(ProxyError) as err:
+        await env.service.call_service("c", "kia_uvo", "force_update", {}, None)
+    assert err.value.code == "home_assistant_error"
+    with pytest.raises(ProxyError) as err:
+        await env.service.call_service("c", "kia_uvo", "force_update", {}, None)
+    assert err.value.code == "home_assistant_error"  # kein Cooldown nach Fehler
+
+
+async def test_car_lock_stays_tier2_while_house_locks_are_tier1(tmp_path: Path) -> None:
+    env = Env(tmp_path, policy=CAR_POLICY)
+    await env.service.call_service("c", "lock", "unlock", {}, {"entity_id": "lock.haustuer"})
+    with pytest.raises(ProxyError) as err:
+        await env.service.call_service(
+            "c", "lock", "unlock", {}, {"entity_id": "lock.ioniq_5_door_lock"}
+        )
+    assert err.value.code == "approval_required"
+    assert [c[3] for c in env.calls] == [{"entity_id": "lock.haustuer"}]
+
+
+def test_policy_cooldowns_load_and_validate(tmp_path: Path) -> None:
+    assert Policy().cooldown_for("kia_uvo.force_update") == 900
+    assert Policy().cooldown_for("light.turn_on") is None
+    path = tmp_path / "policy.yaml"
+    path.write_text(
+        "tier1:\n  cooldowns:\n    'kia_uvo.*': 60\n    'kia_uvo.force_update': 1800\n",
+        encoding="utf-8",
+    )
+    policy = Policy.load(path)
+    assert policy.cooldown_for("kia_uvo.force_update") == 1800  # längster Abstand gilt
+    assert policy.cooldown_for("kia_uvo.start_climate") == 60
+    path.write_text("tier1:\n  cooldowns:\n    'x.y': -1\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        Policy.load(path)
+    path.write_text("tier1:\n  cooldowns: [1]\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        Policy.load(path)
+
+
+def test_subscribe_entities_filters_and_sends_diffs(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    client = env.app()
+    with client.websocket_connect("/proxy/api/websocket") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "auth", "access_token": TOKEN})
+        ws.receive_json()
+        ws.portal.call(
+            env.store.update,
+            "sensor.ioniq_5_ev_battery_level",
+            "80",
+            {"unit_of_measurement": "%", "x": 1},
+            T0,
+        )
+        ws.portal.call(env.store.update, "light.a", "on", {}, T0)
+        ws.send_json(
+            {
+                "id": 1,
+                "type": "subscribe_entities",
+                "entity_ids": ["sensor.ioniq_5_ev_battery_level", "binary_sensor.fehlt"],
+            }
+        )
+        assert ws.receive_json() == {"id": 1, "type": "result", "success": True, "result": None}
+        start = ws.receive_json()
+        assert start["id"] == 1 and start["type"] == "event"
+        assert start["event"] == {
+            "a": {
+                "sensor.ioniq_5_ev_battery_level": {
+                    "s": "80",
+                    "a": {"unit_of_measurement": "%", "x": 1},
+                    "c": "",
+                    "lc": T0.timestamp(),
+                }
+            }
+        }
+        # Nicht abonnierte Entity: kein Ereignis
+        ws.portal.call(env.store.update, "light.a", "off", {}, T0)
+        later = T0.replace(minute=5)
+        ws.portal.call(
+            env.store.update,
+            "sensor.ioniq_5_ev_battery_level",
+            "81",
+            {"unit_of_measurement": "%"},
+            later,
+        )
+        diff = ws.receive_json()
+        assert diff == {
+            "id": 1,
+            "type": "event",
+            "event": {
+                "c": {
+                    "sensor.ioniq_5_ev_battery_level": {
+                        "+": {"s": "81", "lc": later.timestamp()},
+                        "-": {"a": ["x"]},
+                    }
+                }
+            },
+        }
+        # Neue Entity im Filter erscheint als `a`
+        ws.portal.call(env.store.update, "binary_sensor.fehlt", "on", {}, later)
+        assert ws.receive_json()["event"] == {
+            "a": {"binary_sensor.fehlt": {"s": "on", "a": {}, "c": "", "lc": later.timestamp()}}
+        }
+        ws.send_json({"id": 2, "type": "unsubscribe_events", "subscription": 1})
+        assert ws.receive_json()["success"] is True
+        ws.send_json({"id": 3, "type": "subscribe_entities", "entity_ids": "kaputt"})
+        assert ws.receive_json()["error"]["code"] == "invalid_format"
+        ws.send_json({"id": 4, "type": "ping"})
+        assert ws.receive_json() == {"id": 4, "type": "pong"}  # nach Abmeldung keine Events
+    assert env.service.clients == {}

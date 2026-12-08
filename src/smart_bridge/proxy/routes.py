@@ -3,7 +3,8 @@
 Das 3D-Modell setzt `BRIDGE_URL` auf `http://<bridge>:8080/proxy` und `TOKEN` auf den
 `ADMIN_TOKEN`; die Pfade (`/api/states`, `/api/services/…`, `/api/websocket`) bleiben die
 der HA-API. Unterstützte WS-Befehle: `auth`, `ping`, `supported_features`, `get_states`,
-`get_config`, `subscribe_events`, `unsubscribe_events`, `call_service`, `fire_event`,
+`get_config`, `subscribe_events`, `subscribe_entities`, `unsubscribe_events`, `call_service`,
+`fire_event`,
 `mqtt/subscribe`, `frontend/get_user_data`, `frontend/set_user_data`.
 
 Bewusste, auditierte Schreib-Ausnahme (siehe docs/architecture.md): getrennt von `/ui`
@@ -77,6 +78,19 @@ async def handle_message(
                 raise ProxyError("invalid_format", "id fehlt")
             client.events[msg_id] = msg.get("event_type")
             return _result(msg_id)
+        if kind == "subscribe_entities":
+            if not isinstance(msg_id, int):
+                raise ProxyError("invalid_format", "id fehlt")
+            raw = msg.get("entity_ids")
+            if raw is not None and not (
+                isinstance(raw, list) and all(isinstance(e, str) for e in raw)
+            ):
+                raise ProxyError("invalid_format", "entity_ids muss eine Liste von Strings sein")
+            initial = service.subscribe_entities(client, msg_id, raw)
+            # Wie HA: erst das Ergebnis, dann das Start-Ereignis mit dem Bestand.
+            client.send(_result(msg_id))
+            client.send({"id": msg_id, "type": "event", "event": initial})
+            return None
         if kind == "unsubscribe_events":
             if await service.unsubscribe(client, int(msg.get("subscription", -1))):
                 return _result(msg_id)
