@@ -1,9 +1,12 @@
-"""Aktions-Backends: HA-MCP-Server (Assist-Intents) und HA-WebSocket (`call_service`)."""
+"""Aktions-Backends: HA-MCP-Server (Assist-Intents), HA-WebSocket (`call_service`) und
+MQTT-Befehls-Topic (HA-Automation aus `docs/ha/smart_bridge_command.yaml` führt aus)."""
 
 from __future__ import annotations
 
+import json
 import logging
-from collections.abc import Callable
+import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from mcp import ClientSession
@@ -50,6 +53,46 @@ class WsBackend:
             return await self._ha.call_service(domain, service, data, target)
         except Exception as exc:
             raise ActionError(f"ws call_service {domain}.{service}: {exc!r}") from exc
+
+    async def call_tool(self, tool: str, arguments: dict[str, Any]) -> Any:
+        raise UnsupportedActionError("ha_tool needs the MCP backend")
+
+
+MqttPublish = Callable[..., Awaitable[None]]
+
+
+class MqttCommandBackend:
+    """Dienstaufruf als JSON auf das Befehls-Topic (QoS 1, nicht retained).
+
+    MQTT liefert keine Antwort von HA: Erfolg heißt „beim Broker abgeliefert“. Ob HA den
+    Dienst ausgeführt hat, zeigt der nächste Zustand im Statestream.
+    """
+
+    name = "mqtt"
+
+    def __init__(self, publish: MqttPublish, topic: str) -> None:
+        self._publish, self.topic = publish, topic
+
+    async def call_service(
+        self,
+        domain: str,
+        service: str,
+        data: dict[str, Any] | None,
+        target: dict[str, Any] | None,
+    ) -> Any:
+        command_id = uuid.uuid4().hex
+        payload = {
+            "id": command_id,
+            "domain": domain,
+            "service": service,
+            "data": data or {},
+            "target": target or {},
+        }
+        try:
+            await self._publish(self.topic, json.dumps(payload), retain=False, qos=1)
+        except Exception as exc:
+            raise ActionError(f"mqtt call_service {domain}.{service}: {exc!r}") from exc
+        return {"published": self.topic, "id": command_id}
 
     async def call_tool(self, tool: str, arguments: dict[str, Any]) -> Any:
         raise UnsupportedActionError("ha_tool needs the MCP backend")

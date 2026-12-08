@@ -1,4 +1,4 @@
-"""Backend-Auswahl (`executor: mcp | ws | auto`) mit Fallback auf WebSocket."""
+"""Backend-Auswahl (`executor: mcp | ws | auto | mqtt`) mit Fallback."""
 
 from __future__ import annotations
 
@@ -12,10 +12,19 @@ log = logging.getLogger(__name__)
 
 
 class Dispatcher:
-    def __init__(self, mode: str, mcp: ServiceBackend | None, ws: ServiceBackend | None) -> None:
-        self.mode, self._mcp, self._ws = mode, mcp, ws
+    def __init__(
+        self,
+        mode: str,
+        mcp: ServiceBackend | None,
+        ws: ServiceBackend | None,
+        mqtt: ServiceBackend | None = None,
+    ) -> None:
+        self.mode, self._mcp, self._ws, self._mqtt = mode, mcp, ws, mqtt
 
     def _order(self) -> list[ServiceBackend]:
+        # mqtt: Befehls-Topic zuerst, dann WS/MCP als Rückfall (nur wenn konfiguriert)
+        if self.mode == "mqtt":
+            return [b for b in (self._mqtt, self._ws, self._mcp) if b is not None]
         # auto: Services exakt über WS, MCP nur wenn WS fehlt; mcp/ws: gewünschtes zuerst
         first, second = (
             (self._ws, self._mcp) if self.mode in ("ws", "auto") else (self._mcp, self._ws)

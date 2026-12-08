@@ -1,4 +1,4 @@
-from .backends import McpBackend, WsBackend
+from .backends import McpBackend, MqttCommandBackend, WsBackend
 from .dispatch import Dispatcher
 from .errors import ActionError, UnsupportedActionError
 from .runner import ActionExecutor, check_tools
@@ -9,6 +9,7 @@ __all__ = [
     "ActionExecutor",
     "Dispatcher",
     "McpBackend",
+    "MqttCommandBackend",
     "RunRecord",
     "RunStore",
     "StepResult",

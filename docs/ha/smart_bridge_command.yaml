@@ -1,0 +1,91 @@
+# Home-Assistant-Blueprint: führt Dienstaufrufe der smart-bridge aus, die per MQTT kommen.
+#
+# Installation: Datei nach <ha-config>/blueprints/automation/smart_bridge/ kopieren,
+# HA → Einstellungen → Automationen → Blueprints → „smart-bridge: Dienstaufrufe per MQTT“
+# → Automation erstellen. Erlaubte Domains bewusst knapp halten: Wer auf das Topic schreiben
+# darf, darf diese Dienste in HA aufrufen. Zusätzlich im Broker per ACL nur dem Bridge-Benutzer
+# Schreibrecht auf das Topic geben.
+#
+# Payload (von der Bridge, `MQTT_COMMAND_TOPIC`):
+#   {"id": "…", "domain": "light", "service": "turn_on",
+#    "target": {"entity_id": "light.kueche"}, "data": {"brightness_pct": 40}}
+blueprint:
+  name: "smart-bridge: Dienstaufrufe per MQTT"
+  description: >-
+    Ruft den HA-Dienst auf, den die smart-bridge als JSON auf das Befehls-Topic legt.
+    Nur Domains aus der Liste werden ausgeführt, alles andere wird ignoriert und geloggt.
+  domain: automation
+  input:
+    topic:
+      name: Befehls-Topic
+      default: smart_bridge/ha/call_service
+      selector:
+        text: {}
+    allowed_domains:
+      name: Erlaubte Domains
+      default:
+        - light
+        - switch
+        - cover
+        - input_boolean
+        - input_number
+        - input_select
+        - input_button
+        - button
+        - scene
+        - script
+        - notify
+        - climate
+      selector:
+        select:
+          multiple: true
+          custom_value: true
+          options:
+            - light
+            - switch
+            - cover
+            - input_boolean
+            - input_number
+            - input_select
+            - input_button
+            - button
+            - scene
+            - script
+            - notify
+            - climate
+            - fan
+            - media_player
+            - number
+            - select
+            - lock
+            - valve
+
+mode: parallel
+max: 50
+
+triggers:
+  - trigger: mqtt
+    topic: !input topic
+
+variables:
+  allowed: !input allowed_domains
+  cmd: "{{ trigger.payload_json if trigger.payload_json is defined else {} }}"
+
+conditions:
+  - condition: template
+    value_template: "{{ cmd.domain is defined and cmd.service is defined }}"
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ cmd.domain in allowed }}"
+    then:
+      - action: "{{ cmd.domain }}.{{ cmd.service }}"
+        target: "{{ cmd.target | default({}, true) }}"
+        data: "{{ cmd.data | default({}, true) }}"
+    else:
+      - action: system_log.write
+        data:
+          level: warning
+          logger: smart_bridge
+          message: "smart-bridge: Domain {{ cmd.domain }} nicht erlaubt ({{ cmd.domain }}.{{ cmd.service }})"

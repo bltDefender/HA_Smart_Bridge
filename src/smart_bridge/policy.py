@@ -30,6 +30,27 @@ def _match(value: str, patterns: Iterable[str]) -> bool:
     return any(fnmatchcase(value, p) for p in patterns)
 
 
+def mqtt_filter_matches(topic: str, pattern: str) -> bool:
+    """MQTT-Topic-Filter: `+` = genau eine Ebene, `#` = Rest (nur als letzte Ebene)."""
+    t, f = topic.split("/"), pattern.split("/")
+    for i, part in enumerate(f):
+        if part == "#":
+            return i == len(f) - 1
+        if i >= len(t) or (part != "+" and part != t[i]):
+            return False
+    return len(t) == len(f)
+
+
+def _topic_match(topic: str, patterns: Iterable[str]) -> bool:
+    """Freigegebene MQTT-Topics: MQTT-Filter (`+`, `#`) oder Glob (`*`, `?`)."""
+    for p in patterns:
+        if ("+" in p.split("/") or "#" in p.split("/")) and mqtt_filter_matches(topic, p):
+            return True
+        if fnmatchcase(topic, p):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class Policy:
     max_fires_per_day: float = 20
@@ -100,6 +121,10 @@ class Policy:
         actions = [*(rule.actions or []), *(rule.on_activate or []), *(rule.on_clear or [])]
         return max((self._action_tier(a, bound) for a in actions), default=0)
 
+    def action_tier(self, action: Action) -> int:
+        """Stufe einer einzelnen Aktion (z. B. Schaltbefehl über den Modell-Proxy)."""
+        return self._action_tier(action, [])
+
     def _action_tier(self, action: Action, bound: list[str]) -> int:
         extra = action.model_extra or {}
         kind = action.type
@@ -123,7 +148,7 @@ class Policy:
         if _any_match(entities, self.tier2_entities):
             return 2
         if kind == "mqtt_publish":
-            return 1 if _match(str(extra.get("topic", "")), self.mqtt_allowed_topics) else 2
+            return 1 if _topic_match(str(extra.get("topic", "")), self.mqtt_allowed_topics) else 2
         if kind == "webhook":
             return 1 if _match(str(extra.get("url", "")), self.webhook_allowed_urls) else 2
         if kind == "ha_tool":

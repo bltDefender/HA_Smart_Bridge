@@ -7,12 +7,12 @@ limits:
   max_activations_per_hour: 30 # Circuit-Breaker: danach wird die Regel deaktiviert
   writes_per_hour: 30          # Rate-Limit MCP-Schreibaufrufe
 tier1:                         # sofort aktiv (mit Rate-Limit)
-  services: ["light.*", "switch.*", "notify.*", "input_*.*"]
+  services: ["light.*", "switch.*", "notify.*", "input_*.*", "lock.*"]   # lock.*: Türschlösser aus dem 3D-Modell (Nutzerentscheidung 2026-12-04)
   deny_services: []
   deny_entities: []            # z. B. "switch.heizung_*"
   tools: []                    # erlaubte ha_tool-Namen
   mqtt_topics: ["cmnd/Rollladen/+/TuyaSend2"]              # erlaubte mqtt_publish-Topics (Glob)
   webhook_urls: []
 tier2:                         # Shadow bis zur Freigabe
-  services: ["lock.*", "alarm_control_panel.*", "climate.*", "valve.*"]
-  entities: ["lock.*", "alarm_control_panel.*", "climate.*", "valve.*", "*garage*", "*wallbox*", "*waermepumpe*", "*sg_ready*"]
+  services: ["alarm_control_panel.*", "climate.*", "valve.*"]
+  entities: ["alarm_control_panel.*", "climate.*", "valve.*", "*garage*", "*wallbox*", "*waermepumpe*", "*sg_ready*"]

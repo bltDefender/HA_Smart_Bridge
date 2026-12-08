@@ -5,6 +5,7 @@
 ## Stufen (nach Inhalt, nicht nach Pfad)
 - **0**: nur Alerts (und `delay`/`wait_for`) → sofort aktiv.
 - **1**: nur Aktionen auf der Allowlist (`light.*`, `switch.*`, `notify.*`, `input_*`; `mqtt_publish`/`webhook`/`ha_tool` nur wenn explizit erlaubt) → sofort aktiv, Rate-Limit.
+  `tier1.mqtt_topics` versteht MQTT-Filter (`cmnd/Rollladen/+/TuyaSend2`, `cmnd/Rollladen/#`) und Glob-Muster (`cmnd/Rollladen/*`).
 - **2**: alles andere (fail-safe), insbesondere `lock.*`, `alarm_control_panel.*`, `climate.*`, `valve.*`, Garage, Wallbox, Wärmepumpe/SG-Ready → Status `shadow`.
 - `choose`/`if` werden rekursiv geprüft; Templates (`per_entity`) werden mit den gebundenen Entities aufgelöst. Die höchste Stufe gewinnt.
 
